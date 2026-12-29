@@ -60,37 +60,38 @@ These have such a loop:
 - mixing 16-bit sound at full volume, and changing its byte order
 - mixing float sound, and converting it to 16 bits
 
-On an O2 with an R5000 at 200 MHz most of them are 1.5 to 4 times as fast as the C code, and triangles 3 to 17 times as fast as SDL without the changes for IRIX. The numbers are processor cycles per pixel, **C code / pseudo-SIMD**. Those of the R5000 were measured, with SDL built for MIPS III and the triangles for MIPS IV; those of the R10000 were calculated with a simulator for whole programs.
+On an O2 with an R5000 at 200 MHz most of them are 1.5 to 4 times as fast as the C code, and triangles 3 to 17 times as fast as SDL without the changes for IRIX. On an O2 with an R10000 at 195 MHz it is 1.5 to 5 times and 3 to 22 times. The numbers are processor cycles per pixel, **C code / pseudo-SIMD**, measured with SDL built for MIPS III and the triangles for MIPS IV.
 
-| Operation | R5000, measured | R10000, calculated |
+| Operation | R5000 | R10000 |
 |---|---:|---:|
-| Blit XRGB8888 to XBGR8888 | 24 / **15** | 7.2 / **3.7 to 4.3** |
-| Blend ARGB8888 on XBGR8888 | 74 / **30** | 30.8 / **12.4** |
-| ... with a color and alpha modulation | 138 / **79** | |
-| Blend with a surface alpha of 100 | 55 / **30** | 24.1 / **14.1** |
-| Additive blending | 72 / **34** | 30.8 / **16.1** |
-| Blit with a color key, 8 bits | 8.4 / **2.9** | |
-| Linear scaling to twice the size | 192 / **46** | 144.5 / **23.9** |
-| Filled rectangle with blending | 83 / **22** | 58.2 / **10.2** |
-| IYUV to XBGR8888 | 50 / **28** | 22.1 / **13.2** |
-| Textured triangle, copied | 216 / **21** | 151 (24) / **9** |
-| ... blended | 585 / **52** | 343 (198) / **27** |
-| ... blended, with a color for each corner | 973 / **116** | 685 (310) / **68** |
-| Triangle with a color for each corner | 413 / **25** | 315 (76) / **15** |
-| Mixing 16-bit sound at full volume, per sample | 26 / **6.4** | |
+| Blit XRGB8888 to XBGR8888 | 24 / **15** | 8.8 / **5.2** |
+| Blend ARGB8888 on XBGR8888 | 74 / **30** | 37 / **13** |
+| ... with a color and alpha modulation | 138 / **79** | 87 / **59** |
+| Blend with a surface alpha of 100 | 55 / **30** | 27 / **16** |
+| Additive blending | 72 / **34** | 37 / **17** |
+| Blit with a color key, 8 bits | 8.4 / **2.9** | 6.7 / **1.6** |
+| Linear scaling to twice the size | 192 / **46** | 156 / **30** |
+| Filled rectangle with blending | 83 / **22** | 60 / **12** |
+| IYUV to XBGR8888 | 50 / **28** | 24 / **14** |
+| Textured triangle, copied | 216 / **21** | 154 / **8.8** |
+| ... blended | 585 / **52** | 355 / **26** |
+| ... blended, with a color for each corner | 973 / **116** | 715 / **63** |
+| Triangle with a color for each corner | 413 / **25** | 321 / **14** |
+| Mixing 16-bit sound at full volume, per sample | 26 / **6.4** | 12.2 / **3.3** |
 
-The surfaces are 320x240 and do not fit into the first-level cache, so a part of each time is the memory. A plain copy without a conversion takes 11 to 14 cycles a pixel on this O2, with or without pseudo-SIMD.
+The surfaces are 320x240 and do not fit into the first-level cache, so a part of each time is the memory. A plain copy without a conversion takes 11 to 14 cycles a pixel on the R5000 and 3 on the R10000, with or without pseudo-SIMD.
 
-The triangles have about 5800 pixels. The first number is that of SDL without the changes for IRIX, the one in brackets that of the C code now: it adds up quotients and remainders instead of dividing for every pixel, and does not look at the pixels beside the triangle. Small triangles gain less, because each one has to be prepared: with 26 pixels, a blended one went from 677 to 213 cycles a pixel on the R5000, and from about 430 to 126 on the R10000 (calculated).
+The triangles have about 5800 pixels. The first number is that of SDL without the changes for IRIX. The C code now is faster than that too: it adds up quotients and remainders instead of dividing for every pixel, and does not look at the pixels beside the triangle. Small triangles gain less, because each one has to be prepared: with 26 pixels, a blended one went from 677 to 213 cycles a pixel on the R5000, and from 434 to 133 on the R10000.
 
-Sound gains less, apart from full volume. On the R5000 changing the byte order is 1.5 times as fast, converting float to 16 bits 1.4 times, and mixing float sound 1.1 times. Mixing 16-bit sound with a volume and converting it to float take as long as with the C code.
+Sound gains less, apart from full volume. On the R5000 changing the byte order is 1.5 times as fast, converting float to 16 bits 1.4 times, and mixing float sound 1.1 times. Mixing 16-bit sound with a volume and converting it to float take as long as with the C code. On the R10000 only changing the byte order gains, 1.3 times. Mixing float sound takes 1.1 to 1.2 times as long as with the C code there, and mixing 16-bit sound with a volume 1.05 times.
 
 The colors and the alpha are the same as those of the C code, with two exceptions. The unused byte of a format without alpha is written as 0xFF or left alone, as the SSE and NEON code does it. And for YUV values that lie far outside the RGB colors, the C code can give a wrong color (Y 16, U 64, V 64 in BT.601: blue 255 instead of 0). The new loop limits them correctly, as the SSE code does.
 
 ## Sound conversion
 
-If the two sample rates have a simple ratio, SDL calculates the coefficients of the resampler once for each call and uses them again and again. This is the case from 11025 or 22050 to 44100 Hz and from 8000, 16000, 24000 or 32000 to 48000 Hz, but not between 44100 and 48000 Hz. The samples are the same to the last bit. On an O2 with an R5000, converting 16-bit stereo sound from 22050 to 44100 Hz with an `SDL_AudioStream` takes 60 % of the time it took before (measured: 90 cycles for a sample became 54). For the resampler alone the simulators say 50 to 60 % on the R10000 and 40 to 50 % on the R5000.
+If the two sample rates have a simple ratio, SDL calculates the coefficients of the resampler once for each call and uses them again and again. This is the case from 11025 or 22050 to 44100 Hz and from 8000, 16000, 24000 or 32000 to 48000 Hz, but not between 44100 and 48000 Hz. The samples are the same to the last bit. On an O2 with an R5000, converting 16-bit stereo sound from 22050 to 44100 Hz with an `SDL_AudioStream` takes 60 % of the time it took before (90 cycles for a sample became 54), and 64 % on an R10000 (52 became 33).
 
 ## Known problems
 
+- **For an R10000, SDL needs a GCC that has `36-irix-mult-div-placement.diff` of SGI_Toolchain.** Without it a program gets a wrong result now and then, for example a wrong pixel in a triangle with a repeated texture (`SDL_TEXTURE_ADDRESS_WRAP`). IRIX continues the program at a wrong place after an interrupt if the compiler has put a multiplication into the delay slot of a branch. The other processors do not have the problem. With an older GCC, compile with `-fno-delayed-branch`.
 - The software renderer draws textured triangles (`SDL_RenderGeometry()`, `SDL_RenderTextureAffine()`) slowly if the texture or the window does not have a 32-bit format, or with the blend modes `SDL_BLENDMODE_MOD` and `SDL_BLENDMODE_MUL`: a blended pixel takes about 200 cycles on the R10000 model. Rectangles and `SDL_RenderTextureRotated()` do not use this code.
