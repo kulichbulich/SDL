@@ -35,7 +35,7 @@
 #include <limits.h>
 #endif
 
-#ifdef SDL_PLATFORM_APPLE
+#if defined(SDL_PLATFORM_APPLE) || defined(SDL_PLATFORM_IRIX)
 #include <fcntl.h>
 #endif
 
@@ -1019,6 +1019,19 @@ static bool android_setioprops(SDL_PropertiesID props, void *userdata)
 }
 #endif
 
+#ifdef SDL_PLATFORM_IRIX
+// IRIX's fopen() ignores the 'x' of C11 and would truncate an existing file.
+static FILE *IRIX_fopen(const char *file, const char *mode)
+{
+    if (SDL_strchr(mode, 'x')) {
+        const bool update = (SDL_strchr(mode, '+') != NULL);
+        const int fd = open(file, (update ? O_RDWR : O_WRONLY) | O_CREAT | O_EXCL, 0666);
+        return (fd >= 0) ? fdopen(fd, update ? "w+b" : "wb") : NULL;
+    }
+    return fopen(file, mode);
+}
+#endif
+
 SDL_IOStream *SDL_IOFromFile(const char *file, const char *mode)
 {
     SDL_IOStream *iostr = NULL;
@@ -1177,6 +1190,8 @@ SDL_IOStream *SDL_IOFromFile(const char *file, const char *mode)
     {
         #if defined(SDL_PLATFORM_3DS)
         FILE *fp = N3DS_FileOpen(file, mode);
+        #elif defined(SDL_PLATFORM_IRIX)
+        FILE *fp = IRIX_fopen(file, mode);
         #else
         FILE *fp = fopen(file, mode);
         #endif

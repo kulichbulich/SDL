@@ -94,6 +94,27 @@ endmacro()
 
 # Requires:
 # - n/a
+macro(CheckDMEDIA)
+  if(SDL_DMEDIA)
+    check_c_source_compiles("
+        #include <dmedia/audio.h>
+        int main(int argc, char **argv) { ALport port = 0; return (int)AL_RATE; }" HAVE_DMEDIA_AUDIO_H)
+    check_library_exists(audio alWriteFrames "" HAVE_LIBAUDIO)
+    if(HAVE_DMEDIA_AUDIO_H AND HAVE_LIBAUDIO)
+      set(HAVE_DMEDIA TRUE)
+      sdl_glob_sources(
+        "${SDL3_SOURCE_DIR}/src/audio/dmedia/*.c"
+        "${SDL3_SOURCE_DIR}/src/audio/dmedia/*.h"
+      )
+      set(SDL_AUDIO_DRIVER_DMEDIA 1)
+      sdl_link_dependency(dmedia LIBS audio)
+      set(HAVE_SDL_AUDIO TRUE)
+    endif()
+  endif()
+endmacro()
+
+# Requires:
+# - n/a
 # Optional:
 # - SDL_ALSA_SHARED opt
 # - HAVE_SDL_LOADSO opt
@@ -558,6 +579,16 @@ macro(CheckX11)
           SDL_missing_dependency(XTEST SDL_X11_XTEST)
         endif()
       endif()
+
+      # Only as a run time library: SDL has to work without the extension.
+      if(SDL_X11_SGIVC AND HAVE_X11_SHARED)
+        check_include_file("X11/extensions/XSGIvc.h" HAVE_XSGIVC_H "-include X11/Xlib.h")
+        if(HAVE_XSGIVC_H)
+          set(SDL_VIDEO_DRIVER_X11_DYNAMIC_SGIVC "\"libXsgivc.so\"")
+          set(SDL_VIDEO_DRIVER_X11_SGIVC 1)
+          set(HAVE_X11_SGIVC TRUE)
+        endif()
+      endif()
     endif()
   endif()
   if(NOT HAVE_X11)
@@ -871,7 +902,8 @@ endmacro()
 # Requires:
 # - PkgCheckModules
 macro(CheckEGL)
-  if(SDL_OPENGL OR SDL_OPENGLES)
+  # The test needs headers only, and SDL has its own. IRIX has no EGL library.
+  if((SDL_OPENGL OR SDL_OPENGLES) AND NOT IRIX)
     cmake_push_check_state()
     find_package(OpenGL MODULE)
     list(APPEND CMAKE_REQUIRED_INCLUDES ${OPENGL_EGL_INCLUDE_DIRS})
@@ -897,10 +929,17 @@ macro(CheckOpenGL)
   if(SDL_OPENGL)
     cmake_push_check_state()
     FindOpenGLHeaders()
-    check_c_source_compiles("
-        #include <GL/gl.h>
-        #include <GL/glext.h>
-        int main(int argc, char** argv) { return 0; }" HAVE_OPENGL)
+    if(IRIX)
+      # IRIX has no GL/glext.h. SDL does not need it, SDL_opengl.h brings its own.
+      check_c_source_compiles("
+          #include <GL/gl.h>
+          int main(int argc, char** argv) { return 0; }" HAVE_OPENGL)
+    else()
+      check_c_source_compiles("
+          #include <GL/gl.h>
+          #include <GL/glext.h>
+          int main(int argc, char** argv) { return 0; }" HAVE_OPENGL)
+    endif()
     cmake_pop_check_state()
     if(HAVE_OPENGL)
       set(SDL_VIDEO_OPENGL 1)
@@ -1013,6 +1052,10 @@ macro(CheckPTHREAD)
     elseif(HPUX)
       set(PTHREAD_CFLAGS "-D_REENTRANT")
       set(PTHREAD_LDFLAGS "-L/usr/lib -pthread")
+    elseif(IRIX)
+      # _SGI_MP_SOURCE gives every thread its own errno
+      set(PTHREAD_CFLAGS "-D_REENTRANT -D_SGI_MP_SOURCE")
+      set(PTHREAD_LDFLAGS "-lpthread")
     elseif(HAIKU)
       set(PTHREAD_CFLAGS "-D_REENTRANT")
       set(PTHREAD_LDFLAGS "")

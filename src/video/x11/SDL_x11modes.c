@@ -24,6 +24,7 @@
 
 #include "SDL_x11video.h"
 #include "SDL_x11settings.h"
+#include "SDL_x11sgivc.h"
 #include "edid.h"
 #include "../../events/SDL_displayevents_c.h"
 #include "../SDL_pixels_c.h"
@@ -143,10 +144,47 @@ float X11_GetGlobalContentScaleForDevice(SDL_VideoDevice *_this)
     return X11_GetGlobalContentScale(_this->internal->display, _this->internal->xsettings_data.xsettings);
 }
 
+/* Like XMatchVisualInfo(), but only accept a visual if SDL has a name for its
+   pixel format. At 8 bpp SDL has only RGB332 for TrueColor, and an X server may
+   have another one there: SGI's Newport has BGR233. */
+static bool match_usable_visual(Display *display, int screen, int depth, int visual_class, XVisualInfo *vinfo)
+{
+    return X11_XMatchVisualInfo(display, screen, depth, visual_class, vinfo) &&
+           X11_GetPixelFormatFromVisualInfo(display, vinfo) != SDL_PIXELFORMAT_UNKNOWN;
+}
+
+// The visuals of a screen and what SDL makes of them, for SDL_LOGGING=video=debug
+static void LogVisuals(Display *display, int screen)
+{
+    XVisualInfo template, *vis;
+    int i, n = 0;
+
+    if (SDL_GetLogPriority(SDL_LOG_CATEGORY_VIDEO) > SDL_LOG_PRIORITY_DEBUG) {
+        return;
+    }
+
+    SDL_zero(template);
+    template.screen = screen;
+    vis = X11_XGetVisualInfo(display, VisualScreenMask, &template, &n);
+    if (!vis) {
+        return;
+    }
+    SDL_LogDebug(SDL_LOG_CATEGORY_VIDEO, "x11: default depth %d, %d visual(s) on screen %d:", DefaultDepth(display, screen), n, screen);
+    for (i = 0; i < n; ++i) {
+        SDL_LogDebug(SDL_LOG_CATEGORY_VIDEO, "x11:   id 0x%lx class %d depth %d masks %06lx/%06lx/%06lx -> %s",
+                     (unsigned long)vis[i].visualid, vis[i].class, vis[i].depth,
+                     (unsigned long)vis[i].visual->red_mask, (unsigned long)vis[i].visual->green_mask, (unsigned long)vis[i].visual->blue_mask,
+                     SDL_GetPixelFormatName(X11_GetPixelFormatFromVisualInfo(display, &vis[i])));
+    }
+    X11_XFree(vis);
+}
+
 static bool get_visualinfo(Display *display, int screen, XVisualInfo *vinfo)
 {
     const char *visual_id = SDL_GetHint(SDL_HINT_VIDEO_X11_VISUALID);
     int depth;
+
+    LogVisuals(display, screen);
 
     // Look for an exact visual, if requested
     if (visual_id && *visual_id) {
@@ -164,6 +202,22 @@ static bool get_visualinfo(Display *display, int screen, XVisualInfo *vinfo)
     }
 
     depth = DefaultDepth(display, screen);
+
+    // At 8 bpp a palette of 256 colors out of 16.7M beats the fixed ones of RGB332
+    if (depth == 8 && match_usable_visual(display, screen, depth, PseudoColor, vinfo)) {
+        return true;
+    }
+    if ((X11_UseDirectColorVisuals() &&
+         match_usable_visual(display, screen, depth, DirectColor, vinfo)) ||
+        match_usable_visual(display, screen, depth, TrueColor, vinfo) ||
+        match_usable_visual(display, screen, depth, PseudoColor, vinfo) ||
+        match_usable_visual(display, screen, depth, StaticColor, vinfo)) {
+        return true;
+    }
+
+    /* No visual of this depth has a format that SDL knows. Take any: creating
+       the framebuffer will fail with a message that says why, and OpenGL may
+       still work. Without one there would be no display at all. */
     if ((X11_UseDirectColorVisuals() &&
          X11_XMatchVisualInfo(display, screen, depth, DirectColor, vinfo)) ||
         X11_XMatchVisualInfo(display, screen, depth, TrueColor, vinfo) ||
@@ -268,10 +322,9 @@ static SDL_DisplayID X11_AddGenericDisplay(SDL_VideoDevice *_this, bool send_eve
         return SDL_SetError("Failed to find an X11 visual for the primary display");
     }
 
+    /* An indexed format is fine here: X11_CreateWindow() gives the window a
+       writable colormap, and the palette of the window surface goes there. */
     pixelformat = X11_GetPixelFormatFromVisualInfo(dpy, &vinfo);
-    if (SDL_ISPIXELFORMAT_INDEXED(pixelformat)) {
-        return SDL_SetError("Palettized video modes are no longer supported");
-    }
 
     SDL_zero(mode);
     mode.w = WidthOfScreen(screen);
@@ -310,6 +363,10 @@ static SDL_DisplayID X11_AddGenericDisplay(SDL_VideoDevice *_this, bool send_eve
     displaydata->x = 0;
     displaydata->y = 0;
     displaydata->use_xrandr = false;
+
+#ifdef SDL_VIDEO_DRIVER_X11_SGIVC
+    X11_InitSGIvc(dpy, displaydata, &mode);
+#endif
 
     SDL_zero(display);
     display.name = (char *)"Generic X11 Display"; /* this is just copied and thrown away, it's safe to cast to char* here. */
@@ -1175,6 +1232,9 @@ bool X11_GetDisplayModes(SDL_VideoDevice *_this, SDL_VideoDisplay *sdl_display)
         }
     }
 #endif // SDL_VIDEO_DRIVER_X11_XRANDR
+#ifdef SDL_VIDEO_DRIVER_X11_SGIVC
+    X11_AddSGIvcModes(_this->internal->display, sdl_display);
+#endif
     return true;
 }
 
@@ -1290,11 +1350,28 @@ bool X11_SetDisplayMode(SDL_VideoDevice *_this, SDL_VideoDisplay *sdl_display, S
     (void)data;
 #endif // SDL_VIDEO_DRIVER_X11_XRANDR
 
+#ifdef SDL_VIDEO_DRIVER_X11_SGIVC
+    if (data->use_sgivc) {
+        return X11_LoadSGIvcFormat(viddata->display, data, mode->internal->sgivc_format);
+    }
+#endif
+
     return true;
 }
 
 void X11_QuitModes(SDL_VideoDevice *_this)
 {
+#ifdef SDL_VIDEO_DRIVER_X11_SGIVC
+    /* Destroying the last fullscreen window has already restored the desktop
+       mode. If that failed, this is the last chance: the video format would
+       stay loaded after the program has ended. */
+    for (int i = 0; i < _this->num_displays; ++i) {
+        SDL_DisplayData *data = _this->displays[i]->internal;
+        if (data && data->use_sgivc) {
+            X11_LoadSGIvcFormat(_this->internal->display, data, data->sgivc_original);
+        }
+    }
+#endif
 }
 
 bool X11_GetDisplayBounds(SDL_VideoDevice *_this, SDL_VideoDisplay *sdl_display, SDL_Rect *rect)

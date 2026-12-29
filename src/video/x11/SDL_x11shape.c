@@ -57,7 +57,7 @@ bool X11_UpdateWindowShape(SDL_VideoDevice *_this, SDL_Window *window, SDL_Surfa
 {
     bool result = false;
 
-#ifdef SDL_VIDEO_DRIVER_X11_XSHAPE
+#if defined(SDL_VIDEO_DRIVER_X11_XSHAPE) && defined(ShapeInput) // ShapeInput came with SHAPE 1.1
     SDL_WindowData *windowdata = window->internal;
 
     // Generate a set of spans for the region

@@ -24,6 +24,95 @@
 
 #include "SDL_sysaudio.h"
 
+#ifdef SDL_PSEUDO_SIMD
+#include "../SDL_psimd_c.h"
+
+// Four samples at a time, at full volume. Returns how many are done; the caller mixes the rest.
+static Uint32 SDL_MixAudioS16_PSIMD(Uint8 *dst, const Uint8 *src, Uint32 samples, bool swap)
+{
+    SDL_PSIMD_CONSTANTS(k);
+    Uint32 i;
+
+    if (swap) {
+        for (i = 0; i + 4 <= samples; i += 4, dst += 8, src += 8) {
+            const psimd_t a = psimd_swap_bytes16(k, PSIMD_LOAD_ANY(dst)), b = psimd_swap_bytes16(k, PSIMD_LOAD_ANY(src));
+            PSIMD_STORE_ANY(dst, psimd_swap_bytes16(k, psimd_add_sat(k, a, b)));
+        }
+    } else if ((((uintptr_t)dst | (uintptr_t)src) & 7) == 0) {
+        for (i = 0; i + 4 <= samples; i += 4, dst += 8, src += 8) {
+            PSIMD_STORE(dst, psimd_add_sat(k, PSIMD_LOAD(dst), PSIMD_LOAD(src)));
+        }
+    } else {
+        for (i = 0; i + 4 <= samples; i += 4, dst += 8, src += 8) {
+            PSIMD_STORE_ANY(dst, psimd_add_sat(k, PSIMD_LOAD_ANY(dst), PSIMD_LOAD_ANY(src)));
+        }
+    }
+    return i;
+}
+
+/* Floats in native byte order, 16 at a time. The limits are almost never
+   reached, so all sums are stored first and then compared with 1.0 as integers,
+   two in a register. Returns how many are done; the caller mixes the rest. */
+static Uint32 SDL_MixAudioF32_PSIMD(Uint8 *dst, const Uint8 *src, Uint32 samples, const float volume)
+{
+    const psimd_t sign = SDL_UINT64_C(0x8000000080000000);
+    const psimd_t over = SDL_UINT64_C(0x407FFFFF407FFFFF); // reaches the sign bit when added to more than 1.0f
+    float *d = (float *)dst;
+    const float *s = (const float *)src;
+    Uint32 i = 0;
+
+    if (((uintptr_t)dst | (uintptr_t)src) & 3) {
+        return 0;
+    }
+    if (((uintptr_t)dst & 7) && samples > 0) {
+        const float sum = *s++ * volume + *d;
+        *d++ = (sum > 1.0f) ? 1.0f : ((sum < -1.0f) ? -1.0f : sum);
+        ++i;
+    }
+    for (; i + 16 <= samples; i += 16, d += 16, s += 16) {
+        psimd_t limit = 0;
+        int j;
+
+#define MIX_FOUR(n)                                                                                 \
+        {                                                                                           \
+            float a = s[n], b = s[n + 1], c = s[n + 2], e = s[n + 3];                               \
+            float a2, b2, c2, e2;                                                                   \
+            a *= volume; a2 = d[n]; b *= volume; b2 = d[n + 1];                                     \
+            c *= volume; c2 = d[n + 2]; e *= volume; e2 = d[n + 3];                                 \
+            a += a2; b += b2; c += c2; e += e2;                                                     \
+            d[n] = a; d[n + 1] = b; d[n + 2] = c; d[n + 3] = e;                                     \
+        }
+        MIX_FOUR(0)
+        MIX_FOUR(4)
+        MIX_FOUR(8)
+        MIX_FOUR(12)
+#undef MIX_FOUR
+        SDL_CompilerBarrier();
+
+#define LOOK_AT_FOUR(n)                                 \
+        limit |= (PSIMD_LOAD(d + n) & ~sign) + over;    \
+        limit |= (PSIMD_LOAD(d + n + 2) & ~sign) + over;
+        LOOK_AT_FOUR(0)
+        LOOK_AT_FOUR(4)
+        LOOK_AT_FOUR(8)
+        LOOK_AT_FOUR(12)
+#undef LOOK_AT_FOUR
+
+        if (limit & sign) {
+            const psimd_t nan = SDL_UINT64_C(0x007FFFFF007FFFFF); // reaches the sign bit when added to a NaN
+            const psimd_t one = SDL_UINT64_C(0x3F8000003F800000);
+            for (j = 0; j < 16; j += 2) {
+                const psimd_t x = PSIMD_LOAD(d + j), size = x & ~sign;
+                const psimd_t out = (size + over) & ~(size + nan) & sign;
+                const psimd_t mask = (out << 1) - (out >> 31); // all bits of the floats that are out of range
+                PSIMD_STORE(d + j, x ^ ((x ^ ((x & sign) | one)) & mask));
+            }
+        }
+    }
+    return i;
+}
+#endif // SDL_PSEUDO_SIMD
+
 /* This table is used to add two sound values together and pin
  * the value to avoid overflow.  (used with permission from ARDI)
  */
@@ -142,6 +231,14 @@ bool SDL_MixAudio(Uint8 *dst, const Uint8 *src, SDL_AudioFormat format, Uint32 l
         const int min_audioval = SDL_MIN_SINT16;
 
         len /= 2;
+#ifdef SDL_PSEUDO_SIMD
+        if (volume == MIX_MAXVOLUME) {
+            const Uint32 done = SDL_MixAudioS16_PSIMD(dst, src, len, SDL_AUDIO_S16LE != SDL_AUDIO_S16);
+            len -= done;
+            src += done * 2;
+            dst += done * 2;
+        }
+#endif
         while (len--) {
             src1 = SDL_Swap16LE(*(Sint16 *)src);
             ADJUST_VOLUME(Sint16, src1, volume);
@@ -166,6 +263,14 @@ bool SDL_MixAudio(Uint8 *dst, const Uint8 *src, SDL_AudioFormat format, Uint32 l
         const int min_audioval = SDL_MIN_SINT16;
 
         len /= 2;
+#ifdef SDL_PSEUDO_SIMD
+        if (volume == MIX_MAXVOLUME) {
+            const Uint32 done = SDL_MixAudioS16_PSIMD(dst, src, len, SDL_AUDIO_S16BE != SDL_AUDIO_S16);
+            len -= done;
+            src += done * 2;
+            dst += done * 2;
+        }
+#endif
         while (len--) {
             src1 = SDL_Swap16BE(*(Sint16 *)src);
             ADJUST_VOLUME(Sint16, src1, volume);
@@ -242,6 +347,14 @@ bool SDL_MixAudio(Uint8 *dst, const Uint8 *src, SDL_AudioFormat format, Uint32 l
         const float min_audioval = -1.0f;
 
         len /= 4;
+#ifdef SDL_PSEUDO_SIMD
+        if (SDL_AUDIO_F32LE == SDL_AUDIO_F32) {
+            const Uint32 done = SDL_MixAudioF32_PSIMD(dst, src, len, fvolume);
+            len -= done;
+            src32 += done;
+            dst32 += done;
+        }
+#endif
         while (len--) {
             src1 = SDL_SwapFloatLE(*src32) * fvolume;
             src2 = SDL_SwapFloatLE(*dst32);
@@ -267,6 +380,14 @@ bool SDL_MixAudio(Uint8 *dst, const Uint8 *src, SDL_AudioFormat format, Uint32 l
         const float min_audioval = -1.0f;
 
         len /= 4;
+#ifdef SDL_PSEUDO_SIMD
+        if (SDL_AUDIO_F32BE == SDL_AUDIO_F32) {
+            const Uint32 done = SDL_MixAudioF32_PSIMD(dst, src, len, fvolume);
+            len -= done;
+            src32 += done;
+            dst32 += done;
+        }
+#endif
         while (len--) {
             src1 = SDL_SwapFloatBE(*src32) * fvolume;
             src2 = SDL_SwapFloatBE(*dst32);

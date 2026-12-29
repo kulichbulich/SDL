@@ -36,6 +36,11 @@
 #if defined(HAVE_SYSCONF) || defined(USE_GETPAGESIZE)
 #include <unistd.h>
 #endif
+#ifdef SDL_PLATFORM_IRIX
+#include <sys/types.h>
+#include <sys/sysinfo.h>
+#include <sys/sysmp.h>
+#endif
 #ifdef HAVE_SYSCTLBYNAME
 #include <sys/types.h>
 #include <sys/sysctl.h>
@@ -660,6 +665,11 @@ int SDL_GetNumLogicalCPUCores(void)
             SDL_NumLogicalCPUCores = (int)sysconf(_SC_NPROCESSORS_ONLN);
         }
 #endif
+#if defined(HAVE_SYSCONF) && defined(_SC_NPROC_ONLN) // IRIX
+        if (SDL_NumLogicalCPUCores <= 0) {
+            SDL_NumLogicalCPUCores = (int)sysconf(_SC_NPROC_ONLN);
+        }
+#endif
 #ifdef HAVE_SYSCTLBYNAME
         if (SDL_NumLogicalCPUCores <= 0) {
             size_t size = sizeof(SDL_NumLogicalCPUCores);
@@ -1163,6 +1173,14 @@ int SDL_GetSystemRAM(void)
 #if defined(HAVE_SYSCONF) && defined(_SC_PHYS_PAGES) && defined(_SC_PAGESIZE)
         if (SDL_SystemRAM <= 0) {
             SDL_SystemRAM = (int)((Sint64)sysconf(_SC_PHYS_PAGES) * sysconf(_SC_PAGESIZE) / (1024 * 1024));
+        }
+#endif
+#ifdef SDL_PLATFORM_IRIX
+        if (SDL_SystemRAM <= 0) {
+            struct rminfo rmi;
+            if (sysmp(MP_SAGET, MPSA_RMINFO, &rmi, sizeof(rmi)) == 0) {
+                SDL_SystemRAM = (int)((Sint64)rmi.physmem * getpagesize() / (1024 * 1024));
+            }
         }
 #endif
 #ifdef HAVE_SYSCTLBYNAME

@@ -111,6 +111,42 @@ extern SDL_BlitFunc SDL_CalculateBlit0(SDL_Surface *surface);
 extern SDL_BlitFunc SDL_CalculateBlit1(SDL_Surface *surface);
 extern SDL_BlitFunc SDL_CalculateBlitN(SDL_Surface *surface);
 extern SDL_BlitFunc SDL_CalculateBlitA(SDL_Surface *surface);
+#ifdef SDL_PSEUDO_SIMD
+extern SDL_BlitFunc SDL_CalculateBlitPSIMD(SDL_Surface *surface); // NULL if it has nothing for these formats and flags
+
+/* Rows of 8888 pixels for the triangles of the software renderer. The source
+   pixels are in a buffer and all have an alpha: `opaque` has been added to those
+   of a format without one. */
+typedef struct SDL_RowPSIMD
+{
+    int order;        // how the bytes move, from SDL_psimd_rows.h
+    int flags;        // SDL_COPY_BLEND, SDL_COPY_ADD or 0
+    int apart;        // how psimd_rows_blend() rounds
+    int ashift;       // of the source
+    Uint64 amask;     // of the source, for two pixels
+    Uint64 fill;      // the alpha or the unused byte of the destination, for two pixels
+    Uint64 clear;     // the unused byte if it becomes 0, for two pixels
+    Uint32 opaque;
+    Uint32 pixel;     // for SDL_FillRowPSIMD()
+    Uint32 alpha;
+} SDL_RowPSIMD;
+
+/* false if there are no loops for these formats and flags.
+   surface: the result is that of SDL_BlitSurface(), otherwise that of SDL_BlitTriangle_Slow() */
+extern bool SDL_InitRowPSIMD(SDL_RowPSIMD *row, const SDL_PixelFormatDetails *srcfmt, const SDL_PixelFormatDetails *dstfmt, int flags, bool surface);
+extern void SDL_DrawRowPSIMD(const SDL_RowPSIMD *row, Uint32 *dst, const Uint32 *src, int n);
+
+// The same with one pixel of the source format for the whole row
+extern void SDL_SetRowPixelPSIMD(SDL_RowPSIMD *row, Uint32 pixel);
+extern void SDL_FillRowPSIMD(const SDL_RowPSIMD *row, Uint32 *dst, int n);
+
+/* The collected pixels multiplied by a color and divided by 255; the colors are
+   in the order of the bytes in a pixel, from the lowest one. With steps they
+   change from pixel to pixel and have `bits` bits behind the point. */
+extern void SDL_ModulateRowPSIMD(Uint32 *pixels, int n, const Uint32 mod[4]);
+extern void SDL_ModulateRowStepsPSIMD(const SDL_RowPSIMD *row, Uint32 *pixels, int n, const Uint64 mod[4], const Uint64 step[4], int bits);
+extern void SDL_ColorRowStepsPSIMD(Uint32 *pixels, int n, const Uint64 color[4], const Uint64 step[4], int bits);
+#endif
 
 /*
  * Useful macros for blitting routines

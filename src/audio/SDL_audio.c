@@ -47,6 +47,9 @@ static const AudioBootStrap *const bootstrap[] = {
 #ifdef SDL_AUDIO_DRIVER_NETBSD
     &NETBSDAUDIO_bootstrap,
 #endif
+#ifdef SDL_AUDIO_DRIVER_DMEDIA
+    &DMEDIA_bootstrap,
+#endif
 #ifdef SDL_AUDIO_DRIVER_WASAPI
     &WASAPI_bootstrap,
 #endif
@@ -2318,7 +2321,9 @@ void SDL_UnbindAudioStreams(SDL_AudioStream * const *streams, int num_streams)
         SDL_AudioStream *stream = streams[i];
         if (stream) {
             SDL_LogicalAudioDevice *logdev = stream->bound_device;
-            stream->bound_device = NULL;
+            if (logdev && !logdev->simplified) {  // streams of simplified devices are still bound, see above.
+                stream->bound_device = NULL;
+            }
             SDL_UnlockMutex(stream->lock);
             if (logdev) {
                 UpdateAudioStreamFormatsPhysical(logdev->physical_device);

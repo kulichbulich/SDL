@@ -25,6 +25,38 @@
 #include "SDL_draw.h"
 #include "SDL_blendfillrect.h"
 
+#ifdef SDL_PSEUDO_SIMD
+#include "../../SDL_psimd_c.h"
+#include "../../video/SDL_psimd_rows.h"
+
+static bool SDL_CanBlendFillRect_PSIMD(const SDL_Surface *dst, SDL_BlendMode blendMode)
+{
+    return dst->fmt->bytes_per_pixel == 4 && SDL_PIXELLAYOUT(dst->format) == SDL_PACKEDLAYOUT_8888 &&
+           (blendMode == SDL_BLENDMODE_BLEND || blendMode == SDL_BLENDMODE_ADD || blendMode == SDL_BLENDMODE_ADD_PREMULTIPLIED);
+}
+
+static bool SDL_BlendFillRect_PSIMD(SDL_Surface *dst, const SDL_Rect *rect,
+                                    SDL_BlendMode blendMode, Uint8 r, Uint8 g, Uint8 b, Uint8 a)
+{
+    SDL_PSIMD_CONSTANTS(k);
+    const SDL_PixelFormatDetails *fmt = dst->fmt;
+    const psimd_t rgb = (Uint32)r << fmt->Rshift | (Uint32)g << fmt->Gshift | (Uint32)b << fmt->Bshift;
+    const psimd_t color = rgb | (fmt->Amask ? (Uint32)a << fmt->Ashift : 0);
+    const psimd_t keep = fmt->Rmask | fmt->Gmask | fmt->Bmask | fmt->Amask;
+    Uint8 *pixels = (Uint8 *)dst->pixels + rect->y * dst->pitch + rect->x * 4;
+    int height = rect->h;
+
+    for (; height > 0; --height, pixels += dst->pitch) {
+        if (blendMode == SDL_BLENDMODE_BLEND) {
+            psimd_rows_fill_blend(k, (psimd_u32 *)pixels, rect->w, 0xFF - a, PSIMD_TWO(color), PSIMD_TWO(keep));
+        } else {
+            psimd_rows_fill_add(k, (psimd_u32 *)pixels, rect->w, PSIMD_TWO(rgb));
+        }
+    }
+    return true;
+}
+#endif // SDL_PSEUDO_SIMD
+
 static bool SDL_BlendFillRect_RGB555(SDL_Surface *dst, const SDL_Rect *rect,
                                     SDL_BlendMode blendMode, Uint8 r, Uint8 g, Uint8 b, Uint8 a)
 {
@@ -264,6 +296,12 @@ bool SDL_BlendFillRect(SDL_Surface *dst, const SDL_Rect *rect, SDL_BlendMode ble
         b = DRAW_MUL(b, a);
     }
 
+#ifdef SDL_PSEUDO_SIMD
+    if (SDL_CanBlendFillRect_PSIMD(dst, blendMode)) {
+        return SDL_BlendFillRect_PSIMD(dst, rect, blendMode, r, g, b, a);
+    }
+#endif
+
     switch (dst->fmt->bits_per_pixel) {
     case 15:
         switch (dst->fmt->Rmask) {
@@ -321,6 +359,11 @@ bool SDL_BlendFillRects(SDL_Surface *dst, const SDL_Rect *rects, int count, SDL_
         b = DRAW_MUL(b, a);
     }
 
+#ifdef SDL_PSEUDO_SIMD
+    if (SDL_CanBlendFillRect_PSIMD(dst, blendMode)) {
+        func = SDL_BlendFillRect_PSIMD;
+    } else
+#endif
     // FIXME: Does this function pointer slow things down significantly?
     switch (dst->fmt->bits_per_pixel) {
     case 15:

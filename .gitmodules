@@ -1,0 +1,3 @@
+[submodule "external/mips-pseudo-simd"]
+	path = external/mips-pseudo-simd
+	url = https://github.com/kulichbulich/mips-pseudo-simd.git

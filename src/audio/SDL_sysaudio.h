@@ -114,6 +114,15 @@ extern bool SDL_RecordingAudioThreadIterate(SDL_AudioDevice *device);
 extern void SDL_RecordingAudioThreadShutdown(SDL_AudioDevice *device);
 extern void SDL_AudioThreadFinalize(SDL_AudioDevice *device);
 
+/* In front of a loop over samples or filter taps. A processor that has to use the scalar
+   functions takes up to 40 % less time when they are unrolled (measured for the MIPS
+   R5000 and R10000), and -O3 alone doesn't do it. */
+#if defined(__GNUC__) && !defined(__clang__) && (__GNUC__ >= 8)
+#define SDL_AUDIO_UNROLL_LOOP _Pragma("GCC unroll 12")
+#else
+#define SDL_AUDIO_UNROLL_LOOP
+#endif
+
 extern void ConvertAudioToFloat(float *dst, const void *src, int num_samples, SDL_AudioFormat src_fmt);
 extern void ConvertAudioFromFloat(void *dst, const float *src, int num_samples, SDL_AudioFormat dst_fmt);
 extern void ConvertAudioSwapEndian(void *dst, const void *src, int num_samples, int bitsize);
@@ -394,6 +403,7 @@ extern AudioBootStrap ALSA_bootstrap;
 extern AudioBootStrap JACK_bootstrap;
 extern AudioBootStrap SNDIO_bootstrap;
 extern AudioBootStrap NETBSDAUDIO_bootstrap;
+extern AudioBootStrap DMEDIA_bootstrap;
 extern AudioBootStrap DSP_bootstrap;
 extern AudioBootStrap WASAPI_bootstrap;
 extern AudioBootStrap DSOUND_bootstrap;

@@ -201,8 +201,17 @@ bool SDL_TimeToDateTime(SDL_Time ticks, SDL_DateTime *dt, bool localTime)
          *
          * The notable exception is Solaris, where the timezone offset must still be retrieved in the strictly POSIX.1-2008
          * compliant way.
+         *
+         * IRIX has no tm_gmtoff either. Its timezone and altzone are in seconds west of UTC; altzone is the one that
+         * applies during daylight saving time.
          */
-#if (_POSIX_VERSION >= 202405L) || (!defined(sun) && !defined(__sun))
+#if defined(SDL_PLATFORM_IRIX)
+        if (localTime) {
+            dt->utc_offset = (int)((tm->tm_isdst > 0) ? -altzone : -timezone);
+        } else {
+            dt->utc_offset = 0;
+        }
+#elif (_POSIX_VERSION >= 202405L) || (!defined(sun) && !defined(__sun))
         dt->utc_offset = (int)tm->tm_gmtoff;
 #else
         if (localTime) {

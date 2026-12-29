@@ -42,6 +42,14 @@ struct SDL_DisplayData
     RROutput xrandr_output;
     char connector_name[16];
 #endif
+
+#ifdef SDL_VIDEO_DRIVER_X11_SGIVC
+    bool use_sgivc;
+    bool sgivc_newport;
+    int sgivc_channel;
+    char sgivc_original[XSGIVC_FORMATNAME_MAX]; // loaded when SDL started
+    char sgivc_current[XSGIVC_FORMATNAME_MAX];
+#endif
 };
 
 struct SDL_DisplayModeData
@@ -50,6 +58,9 @@ struct SDL_DisplayModeData
     RRMode xrandr_mode;
 #else
     int unused; // just so struct isn't empty.
+#endif
+#ifdef SDL_VIDEO_DRIVER_X11_SGIVC
+    char sgivc_format[XSGIVC_FORMATNAME_MAX];
 #endif
 };
 

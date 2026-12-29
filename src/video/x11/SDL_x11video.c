@@ -288,6 +288,10 @@ static SDL_VideoDevice *X11_CreateDevice(void)
         // On WSL, direct X11 is faster than using OpenGL for window framebuffers, so try to detect WSL and avoid texture framebuffer.
         device->device_caps &= ~VIDEO_DEVICE_CAPS_SLOW_FRAMEBUFFER;
     }
+#ifdef SDL_PLATFORM_IRIX
+    // An OpenGL texture would have to be converted for every update, and many SGI machines have no texture hardware.
+    device->device_caps &= ~VIDEO_DEVICE_CAPS_SLOW_FRAMEBUFFER;
+#endif
 
     return device;
 }

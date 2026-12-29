@@ -446,6 +446,17 @@ static const Uint8 *ReadFromAudioQueue(SDL_AudioQueue *queue, Uint8 *data, size_
 {
     SDL_AudioTrack *track = queue->head;
 
+    // Leave the tracks that are used up first: if the next one has enough data, it doesn't have to be copied.
+    while ((track->head == track->tail) && !track->flushed && track->next) {
+        SDL_AudioTrack *next = track->next;
+
+        UpdateAudioQueueHistory(queue, track->data, track->tail);
+
+        queue->head = next;
+        DestroyAudioTrack(queue, track);
+        track = next;
+    }
+
     if (track->tail - track->head >= len) {
         const Uint8 *ptr = &track->data[track->head];
         track->head += len;

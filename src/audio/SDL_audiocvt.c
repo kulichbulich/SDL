@@ -327,15 +327,23 @@ void ConvertAudio(int num_frames,
     if (gain != 1.0f) {
         float *buf = (float *)((channelconvert || dstconvert) ? scratch : dst);
         const int total_samples = num_frames * src_channels;
-        if (src == buf) {
-            for (int i = 0; i < total_samples; i++) {
-                buf[i] *= gain;
-            }
-        } else {
-            const float *fsrc = (const float *)src;
-            for (int i = 0; i < total_samples; i++) {
-                buf[i] = fsrc[i] * gain;
-            }
+        const float *fsrc = (const float *)src;  // this is either buf or does not overlap it.
+        int i = 0;
+
+        // four at a time, each step for all of them: a processor without SIMD doesn't have to wait for a multiplication then.
+        for (; i < total_samples - 3; i += 4) {
+            float s0 = fsrc[i], s1 = fsrc[i + 1], s2 = fsrc[i + 2], s3 = fsrc[i + 3];
+            s0 *= gain;
+            s1 *= gain;
+            s2 *= gain;
+            s3 *= gain;
+            buf[i] = s0;
+            buf[i + 1] = s1;
+            buf[i + 2] = s2;
+            buf[i + 3] = s3;
+        }
+        for (; i < total_samples; i++) {
+            buf[i] = fsrc[i] * gain;
         }
         src = buf;
     }
@@ -457,7 +465,7 @@ SDL_AudioStream *SDL_CreateAudioStream(const SDL_AudioSpec *src_spec, const SDL_
 
     result->lock = SDL_CreateMutex();
     if (!result->lock) {
-        SDL_free(result->queue);
+        SDL_DestroyAudioQueue(result->queue);
         SDL_free(result);
         return NULL;
     }
@@ -1164,15 +1172,19 @@ static Sint64 NextAudioStreamIter(SDL_AudioStream *stream, void **inout_iter,
     return output_frames;
 }
 
-static Sint64 GetAudioStreamAvailableFrames(SDL_AudioStream *stream, Sint64 *out_resample_offset)
+// `*out_new_track` is true if audio that's put into the stream now doesn't continue the audio that's queued.
+static Sint64 GetAudioStreamAvailableFrames(SDL_AudioStream *stream, Sint64 *out_resample_offset, bool *out_new_track)
 {
     void *iter = SDL_BeginAudioQueueIter(stream->queue);
 
     Sint64 resample_offset = stream->resample_offset;
     Sint64 output_frames = 0;
+    SDL_AudioSpec spec;
+    int *chmap = NULL;
+    bool flushed = true;
 
     while (iter) {
-        output_frames += NextAudioStreamIter(stream, &iter, &resample_offset, NULL, NULL, NULL);
+        output_frames += NextAudioStreamIter(stream, &iter, &resample_offset, &spec, &chmap, &flushed);
 
         // Already got loads of frames. Just clamp it to something reasonable
         if (output_frames >= SDL_MAX_SINT32) {
@@ -1181,8 +1193,17 @@ static Sint64 GetAudioStreamAvailableFrames(SDL_AudioStream *stream, Sint64 *out
         }
     }
 
+    if (!flushed && !SDL_AudioSpecsEqual(&spec, &stream->src_spec, chmap, stream->src_chmap)) {
+        flushed = true;  // the queue does this when it gets audio in another format.
+        resample_offset = 0;
+    }
+
     if (out_resample_offset) {
         *out_resample_offset = resample_offset;
+    }
+
+    if (out_new_track) {
+        *out_new_track = flushed;
     }
 
     return output_frames;
@@ -1377,15 +1398,24 @@ int SDL_GetAudioStreamDataAdjustGain(SDL_AudioStream *stream, void *voidbuf, int
         Sint64 additional_request = total_request;
 
         Sint64 resample_offset = 0;
-        Sint64 available_frames = GetAudioStreamAvailableFrames(stream, &resample_offset);
+        bool new_track = false;
+        Sint64 available_frames = GetAudioStreamAvailableFrames(stream, &resample_offset, &new_track);
 
         additional_request -= SDL_min(additional_request, available_frames);
 
         Sint64 resample_rate = GetAudioStreamResampleRate(stream, stream->src_spec.freq, resample_offset);
 
         if (resample_rate) {
+            // The resampler needs padding frames to the right, too. If they're missing from the audio that's queued,
+            // resample_offset accounts for that already, but not if the new audio is the start of a track.
+            if (new_track) {
+                resample_offset += SDL_GetResamplerPaddingFrames(resample_rate) * 0x100000000;
+            }
+
             total_request = SDL_GetResamplerInputFrames(total_request, resample_rate, resample_offset);
-            additional_request = SDL_GetResamplerInputFrames(additional_request, resample_rate, resample_offset);
+            if (additional_request > 0) {
+                additional_request = SDL_GetResamplerInputFrames(additional_request, resample_rate, resample_offset);
+            }
         }
 
         total_request *= SDL_AUDIO_FRAMESIZE(stream->src_spec);  // convert sample frames to bytes.
@@ -1465,7 +1495,7 @@ int SDL_GetAudioStreamAvailable(SDL_AudioStream *stream)
         return 0;
     }
 
-    Sint64 count = GetAudioStreamAvailableFrames(stream, NULL);
+    Sint64 count = GetAudioStreamAvailableFrames(stream, NULL, NULL);
 
     // convert from sample frames to bytes in destination format.
     count *= SDL_AUDIO_FRAMESIZE(stream->dst_spec);

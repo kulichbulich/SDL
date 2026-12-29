@@ -46,6 +46,7 @@ struct SDL_WindowData
     Window xwindow;
     Visual *visual;
     Colormap colormap;
+    SDL_Color *colormap_colors; // PseudoColor only: what the colormap contains, NULL before the first update
 #ifndef NO_SHARED_MEMORY
     // MIT shared memory extension information
     bool use_mitshm;

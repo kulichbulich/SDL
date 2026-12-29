@@ -25,6 +25,11 @@
 
 #include "yuv2rgb/yuv_rgb.h"
 
+#ifdef SDL_PSEUDO_SIMD
+#include "SDL_psimd_rows.h"
+#include "yuv2rgb/yuv_rgb_psimd.h"
+#endif
+
 
 static bool IsPlanar1x1Format(SDL_PixelFormat format)
 {
@@ -719,6 +724,62 @@ static SDL_Colorspace GetOutputRGBColorspace(SDL_Colorspace colorspace)
     return SDL_COLORSPACE_SRGB;
 }
 
+#ifdef SDL_PSEUDO_SIMD
+static bool yuv_rgb_psimd(
+    SDL_PixelFormat src_format, SDL_PixelFormat dst_format,
+    Uint32 width, Uint32 height,
+    const Uint8 *y, const Uint8 *u, const Uint8 *v, Uint32 y_stride, Uint32 uv_stride,
+    Uint8 *rgb, Uint32 rgb_stride,
+    YCbCrType yuv_type)
+{
+    int uv_step, rgb_format;
+    Uint32 done;
+
+    switch (src_format) {
+    case SDL_PIXELFORMAT_YV12:
+    case SDL_PIXELFORMAT_IYUV:
+        uv_step = 1;
+        break;
+    case SDL_PIXELFORMAT_NV12:
+    case SDL_PIXELFORMAT_NV21:
+        uv_step = 2;
+        break;
+    default:
+        return false;
+    }
+
+    switch (dst_format) {
+    case SDL_PIXELFORMAT_XRGB8888:
+    case SDL_PIXELFORMAT_ARGB8888:
+        rgb_format = PSIMD_YUV_ARGB;
+        break;
+    case SDL_PIXELFORMAT_XBGR8888:
+    case SDL_PIXELFORMAT_ABGR8888:
+        rgb_format = PSIMD_YUV_ABGR;
+        break;
+    case SDL_PIXELFORMAT_RGBX8888:
+    case SDL_PIXELFORMAT_RGBA8888:
+        rgb_format = PSIMD_YUV_RGBA;
+        break;
+    case SDL_PIXELFORMAT_BGRX8888:
+    case SDL_PIXELFORMAT_BGRA8888:
+        rgb_format = PSIMD_YUV_BGRA;
+        break;
+    default:
+        return false;
+    }
+
+    done = yuv420_psimd(width, height, y, u, v, y_stride, uv_stride, uv_step, rgb, rgb_stride, yuv_type, rgb_format);
+    if (done == width) {
+        return true;
+    }
+    // The last one to seven columns
+    return yuv_rgb_std(src_format, dst_format, width - done, height,
+                       y + done, u + done / 2 * uv_step, v + done / 2 * uv_step, y_stride, uv_stride,
+                       rgb + done * 4, rgb_stride, yuv_type);
+}
+#endif // SDL_PSEUDO_SIMD
+
 static bool SDL_ConvertPixels_YUV_to_RGB_Intermediate(int width, int height,
                                                       SDL_PixelFormat src_format, SDL_Colorspace src_colorspace, SDL_PropertiesID src_properties, const void *src, int src_pitch,
                                                       SDL_PixelFormat tmp_format,
@@ -784,6 +845,12 @@ bool SDL_ConvertPixels_YUV_to_RGB(int width, int height,
     if (yuv_rgb_lsx(src_format, dst_format, width, height, y, u, v, y_stride, uv_stride, (Uint8 *)dst, dst_pitch, yuv_type)) {
         return true;
     }
+
+#ifdef SDL_PSEUDO_SIMD
+    if (yuv_rgb_psimd(src_format, dst_format, width, height, y, u, v, y_stride, uv_stride, (Uint8 *)dst, dst_pitch, yuv_type)) {
+        return true;
+    }
+#endif
 
     if (yuv_rgb_std(src_format, dst_format, width, height, y, u, v, y_stride, uv_stride, (Uint8 *)dst, dst_pitch, yuv_type)) {
         return true;

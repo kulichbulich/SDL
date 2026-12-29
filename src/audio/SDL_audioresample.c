@@ -99,6 +99,7 @@ static void ResampleFrame_Mono(const float *src, float *dst, const Cubic *filter
     int i;
     float out = 0.0f;
 
+    SDL_AUDIO_UNROLL_LOOP
     for (i = 0; i < RESAMPLER_SAMPLES_PER_FRAME; ++i, ++filter) {
         // Interpolate between the nearest two filters
         const float scale = filter->v[0] + (filter->v[1] * frac) + (filter->v[2] * frac2) + (filter->v[3] * frac3);
@@ -118,6 +119,7 @@ static void ResampleFrame_Stereo(const float *src, float *dst, const Cubic *filt
     float out0 = 0.0f;
     float out1 = 0.0f;
 
+    SDL_AUDIO_UNROLL_LOOP
     for (i = 0; i < RESAMPLER_SAMPLES_PER_FRAME; ++i, ++filter) {
         // Interpolate between the nearest two filters
         const float scale = filter->v[0] + (filter->v[1] * frac) + (filter->v[2] * frac2) + (filter->v[3] * frac3);
@@ -515,6 +517,7 @@ static void GenerateResamplerFilter(void)
 
 typedef void (*ResampleFrameFunc)(const float *src, float *dst, const Cubic *filter, float frac, int chans);
 static ResampleFrameFunc ResampleFrame[8];
+static bool ResamplerCanKeepScales = false; // only with the scalar functions: the others want the filter transposed
 
 // Transpose 4x4 floats
 static void Transpose4x4(Cubic *data)
@@ -560,6 +563,7 @@ static void SetupAudioResampler(void)
 
         ResampleFrame[0] = ResampleFrame_Mono;
         ResampleFrame[1] = ResampleFrame_Stereo;
+        ResamplerCanKeepScales = true;
     }
 
     if (transpose) {
@@ -675,10 +679,123 @@ Sint64 SDL_GetResamplerOutputFrames(Sint64 input_frames, Sint64 resample_rate, S
     return output_frames;
 }
 
+/* The scales of a frame depend only on the fraction of its position, and they take
+   most of the time. With ratios such as 1:2, 1:4 or 2:3 the same few fractions come
+   back all the time, so their scales can be kept. */
+
+#define RESAMPLER_MAX_PERIOD 16
+
+// After how many output frames is the fraction the same again? Always an even number, 0 if it takes too long.
+static int GetResamplerPeriod(Sint64 resample_rate)
+{
+    int period;
+
+    for (period = 2; period <= RESAMPLER_MAX_PERIOD; period += 2) {
+        // SDL_GetResampleRate() rounds up, so 1:3 for example is off by less than 1 with every frame.
+        if ((Uint32)(((Uint64)resample_rate * period) & 0xFFFFFFFF) < (Uint32)period) {
+            return period;
+        }
+    }
+    return 0;
+}
+
+// The same results as from ResampleFrame_*(). This does whole periods and returns the number of frames; the caller does the rest.
+static int ResamplePeriods(int chans, const float *src, float *dst, int outframes, Sint64 resample_rate, int period, Sint64 *inout_srcpos)
+{
+    float scales[RESAMPLER_MAX_PERIOD][RESAMPLER_SAMPLES_PER_FRAME];
+    const Cubic *filters[RESAMPLER_MAX_PERIOD]; // what the scales were calculated from
+    float fracs[RESAMPLER_MAX_PERIOD];
+    int offsets[RESAMPLER_MAX_PERIOD];          // of the input, from the first frame of the period
+    const int periods = outframes / period;
+    Sint64 srcpos = *inout_srcpos;
+    Uint32 last_fraction = 0;
+    int n, i, j, chan;
+
+    SDL_zeroa(filters);
+    SDL_zeroa(fracs);
+
+    for (n = 0; n < periods; ++n) {
+        const float *input = &src[(int)(Sint32)(srcpos >> 32) * chans];
+        const Uint32 fraction = (Uint32)(srcpos & 0xFFFFFFFF);
+
+        if (n == 0 || fraction != last_fraction) {
+            Sint64 pos = fraction;
+
+            for (i = 0; i < period; ++i, pos += resample_rate) {
+                const Uint32 srcfraction = (Uint32)(pos & 0xFFFFFFFF);
+                const Cubic *filter = ResamplerFilter[srcfraction >> RESAMPLER_FILTER_INTERP_BITS];
+                const float frac = (float)(srcfraction & (RESAMPLER_FILTER_INTERP_RANGE - 1)) * (1.0f / RESAMPLER_FILTER_INTERP_RANGE);
+
+                offsets[i] = (int)(Sint32)(pos >> 32) * chans;
+
+                if (filters[i] != filter || fracs[i] != frac) {
+                    const float frac2 = frac * frac;
+                    const float frac3 = frac * frac2;
+
+                    for (j = 0; j < RESAMPLER_SAMPLES_PER_FRAME; ++j) {
+                        scales[i][j] = filter[j].v[0] + (filter[j].v[1] * frac) + (filter[j].v[2] * frac2) + (filter[j].v[3] * frac3);
+                    }
+                    filters[i] = filter;
+                    fracs[i] = frac;
+                }
+            }
+            last_fraction = fraction;
+        }
+        srcpos += resample_rate * period;
+
+        // Two frames together: an addition would have to wait for the one before it otherwise.
+        for (i = 0; i < period; i += 2) {
+            const float *src0 = input + offsets[i], *src1 = input + offsets[i + 1];
+            const float *scales0 = scales[i], *scales1 = scales[i + 1];
+
+            if (chans == 1) {
+                float out0 = 0.0f, out1 = 0.0f;
+
+                SDL_AUDIO_UNROLL_LOOP
+                for (j = 0; j < RESAMPLER_SAMPLES_PER_FRAME; ++j) {
+                    out0 += src0[j] * scales0[j];
+                    out1 += src1[j] * scales1[j];
+                }
+                dst[0] = out0;
+                dst[1] = out1;
+            } else if (chans == 2) {
+                float out0 = 0.0f, out1 = 0.0f, out2 = 0.0f, out3 = 0.0f;
+
+                SDL_AUDIO_UNROLL_LOOP
+                for (j = 0; j < RESAMPLER_SAMPLES_PER_FRAME; ++j) {
+                    out0 += src0[j * 2] * scales0[j];
+                    out1 += src0[j * 2 + 1] * scales0[j];
+                    out2 += src1[j * 2] * scales1[j];
+                    out3 += src1[j * 2 + 1] * scales1[j];
+                }
+                dst[0] = out0;
+                dst[1] = out1;
+                dst[2] = out2;
+                dst[3] = out3;
+            } else {
+                for (chan = 0; chan < chans; ++chan) {
+                    float out0 = 0.0f, out1 = 0.0f;
+
+                    for (j = 0; j < RESAMPLER_SAMPLES_PER_FRAME; ++j) {
+                        out0 += src0[j * chans + chan] * scales0[j];
+                        out1 += src1[j * chans + chan] * scales1[j];
+                    }
+                    dst[chan] = out0;
+                    dst[chans + chan] = out1;
+                }
+            }
+            dst += 2 * chans;
+        }
+    }
+
+    *inout_srcpos = srcpos;
+    return periods * period;
+}
+
 void SDL_ResampleAudio(int chans, const float *src, int inframes, float *dst, int outframes,
                        Sint64 resample_rate, Sint64 *inout_resample_offset)
 {
-    int i;
+    int i = 0;
     Sint64 srcpos = *inout_resample_offset;
     ResampleFrameFunc resample_frame = ResampleFrame[chans - 1];
 
@@ -686,7 +803,15 @@ void SDL_ResampleAudio(int chans, const float *src, int inframes, float *dst, in
 
     src -= (RESAMPLER_ZERO_CROSSINGS - 1) * chans;
 
-    for (i = 0; i < outframes; ++i) {
+    if (ResamplerCanKeepScales) {
+        const int period = GetResamplerPeriod(resample_rate);
+        if (period && (outframes >= period * 2)) {
+            i = ResamplePeriods(chans, src, dst, outframes, resample_rate, period, &srcpos);
+            dst += i * chans;
+        }
+    }
+
+    for (; i < outframes; ++i) {
         int srcindex = (int)(Sint32)(srcpos >> 32);
         Uint32 srcfraction = (Uint32)(srcpos & 0xFFFFFFFF);
         srcpos += resample_rate;

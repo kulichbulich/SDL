@@ -183,6 +183,11 @@ bool SDL_CalculateBlit(SDL_Surface *surface, SDL_Surface *dst)
                    SDL_ISPIXELFORMAT_10BIT(dst->format)) {
             blit = SDL_Blit_Slow;
         }
+#ifdef SDL_PSEUDO_SIMD
+        else if ((blit = SDL_CalculateBlitPSIMD(surface)) != NULL) {
+            // That was the choice
+        }
+#endif
 #ifdef SDL_HAVE_BLIT_0
         else if (SDL_BITSPERPIXEL(surface->format) < 8 &&
                  SDL_ISPIXELFORMAT_INDEXED(surface->format)) {

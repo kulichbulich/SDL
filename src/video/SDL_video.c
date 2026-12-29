@@ -3737,12 +3737,36 @@ bool SDL_WindowHasSurface(SDL_Window *window)
     return window->surface ? true : false;
 }
 
+/* Nothing can be drawn to an indexed surface that has no palette, except by an
+   application that writes the pixels itself. So a new window surface gets the
+   palette of the one it replaces, or evenly distributed colors. */
+static void SDL_SetWindowSurfacePalette(SDL_Surface *surface, SDL_Palette *palette)
+{
+    if (!SDL_ISPIXELFORMAT_INDEXED(surface->format)) {
+        return;
+    }
+    if (palette) {
+        SDL_SetSurfacePalette(surface, palette);
+    } else {
+        palette = SDL_CreateSurfacePalette(surface);
+        if (palette) {
+            SDL_DitherPalette(palette);
+        }
+    }
+}
+
 SDL_Surface *SDL_GetWindowSurface(SDL_Window *window)
 {
     CHECK_WINDOW_MAGIC(window, NULL);
 
     if (!window->surface_valid) {
+        SDL_Palette *palette = NULL;
+
         if (window->surface) {
+            palette = window->surface->palette;
+            if (palette) {
+                ++palette->refcount;
+            }
             window->surface->internal_flags &= ~SDL_INTERNAL_SURFACE_DONTFREE;
             SDL_DestroySurface(window->surface);
             window->surface = NULL;
@@ -3752,7 +3776,9 @@ SDL_Surface *SDL_GetWindowSurface(SDL_Window *window)
         if (window->surface) {
             window->surface_valid = true;
             window->surface->internal_flags |= SDL_INTERNAL_SURFACE_DONTFREE;
+            SDL_SetWindowSurfacePalette(window->surface, palette);
         }
+        SDL_DestroyPalette(palette);
     }
     return window->surface;
 }

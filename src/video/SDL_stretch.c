@@ -23,6 +23,11 @@
 #include "SDL_pixels_c.h"
 #include "SDL_surface_c.h"
 
+#ifdef SDL_PSEUDO_SIMD
+#include "../SDL_psimd_c.h"
+#include "SDL_psimd_rows.h"
+#endif
+
 static bool SDL_StretchSurfaceUncheckedNearest(SDL_Surface *src, const SDL_Rect *srcrect, SDL_Surface *dst, const SDL_Rect *dstrect);
 static bool SDL_StretchSurfaceUncheckedLinear(SDL_Surface *src, const SDL_Rect *srcrect, SDL_Surface *dst, const SDL_Rect *dstrect);
 static bool SDL_ConvertAndStretchSurfaceUncheckedLinear(SDL_Surface *src, const SDL_Rect *srcrect, SDL_Surface *dst, const SDL_Rect *dstrect);
@@ -376,6 +381,24 @@ static bool scale_mat(const Uint32 *src, int src_w, int src_h, int src_pitch, Ui
     }
     return true;
 }
+
+#ifdef SDL_PSEUDO_SIMD
+static bool scale_mat_PSIMD(const Uint32 *src, int src_w, int src_h, int src_pitch, Uint32 *dst, int dst_w, int dst_h, int dst_pitch)
+{
+    SDL_PSIMD_CONSTANTS(k);
+    BILINEAR___START
+
+    for (i = 0; i < dst_h; i++) {
+
+        BILINEAR___HEIGHT
+
+        (void)frac_h1;
+        psimd_rows_linear(k, dst, src_h0, src_h1, frac_h0, left_pad_w, middle, right_pad_w, src_w, (Uint32)fp_sum_w, (Uint32)fp_step_w);
+        dst = (Uint32 *)((Uint8 *)(dst + dst_w) + dst_gap);
+    }
+    return true;
+}
+#endif
 
 #ifdef SDL_SSE2_INTRINSICS
 
@@ -819,6 +842,10 @@ bool SDL_StretchSurfaceUncheckedLinear(SDL_Surface *s, const SDL_Rect *srcrect, 
     int dst_pitch = d->pitch;
     Uint32 *src = (Uint32 *)((Uint8 *)s->pixels + srcrect->x * 4 + srcrect->y * src_pitch);
     Uint32 *dst = (Uint32 *)((Uint8 *)d->pixels + dstrect->x * 4 + dstrect->y * dst_pitch);
+
+#ifdef SDL_PSEUDO_SIMD
+    result = scale_mat_PSIMD(src, src_w, src_h, src_pitch, dst, dst_w, dst_h, dst_pitch);
+#endif
 
 #ifdef SDL_NEON_INTRINSICS
     if (!result && hasNEON()) {

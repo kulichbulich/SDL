@@ -44,6 +44,7 @@ static void SDL_Convert_S8_to_F32_Scalar(float *dst, const Sint8 *src, int num_s
 
     LOG_DEBUG_AUDIO_CONVERT("S8", "F32");
 
+    SDL_AUDIO_UNROLL_LOOP
     for (i = num_samples - 1; i >= 0; --i) {
         /* 1) Construct a float in the range [65536.0, 65538.0)
          * 2) Shift the float range to [-1.0, 1.0) */
@@ -59,6 +60,7 @@ static void SDL_Convert_U8_to_F32_Scalar(float *dst, const Uint8 *src, int num_s
 
     LOG_DEBUG_AUDIO_CONVERT("U8", "F32");
 
+    SDL_AUDIO_UNROLL_LOOP
     for (i = num_samples - 1; i >= 0; --i) {
         /* 1) Construct a float in the range [65536.0, 65538.0)
          * 2) Shift the float range to [-1.0, 1.0) */
@@ -74,6 +76,7 @@ static void SDL_Convert_S16_to_F32_Scalar(float *dst, const Sint16 *src, int num
 
     LOG_DEBUG_AUDIO_CONVERT("S16", "F32");
 
+    SDL_AUDIO_UNROLL_LOOP
     for (i = num_samples - 1; i >= 0; --i) {
         /* 1) Construct a float in the range [256.0, 258.0)
          * 2) Shift the float range to [-1.0, 1.0) */
@@ -89,6 +92,7 @@ static void SDL_Convert_S32_to_F32_Scalar(float *dst, const Sint32 *src, int num
 
     LOG_DEBUG_AUDIO_CONVERT("S32", "F32");
 
+    SDL_AUDIO_UNROLL_LOOP
     for (i = num_samples - 1; i >= 0; --i) {
         dst[i] = (float)src[i] * DIVBY2147483648;
     }
@@ -103,6 +107,7 @@ static void SDL_Convert_F32_to_S8_Scalar(Sint8 *dst, const float *src, int num_s
 
     LOG_DEBUG_AUDIO_CONVERT("F32", "S8");
 
+    SDL_AUDIO_UNROLL_LOOP
     for (i = 0; i < num_samples; ++i) {
         /* 1) Shift the float range from [-1.0, 1.0] to [98303.0, 98305.0]
          * 2) Shift the integer range from [0x47BFFF80, 0x47C00080] to [-128, 128]
@@ -124,6 +129,7 @@ static void SDL_Convert_F32_to_U8_Scalar(Uint8 *dst, const float *src, int num_s
 
     LOG_DEBUG_AUDIO_CONVERT("F32", "U8");
 
+    SDL_AUDIO_UNROLL_LOOP
     for (i = 0; i < num_samples; ++i) {
         /* 1) Shift the float range from [-1.0, 1.0] to [98303.0, 98305.0]
          * 2) Shift the integer range from [0x47BFFF80, 0x47C00080] to [-128, 128]
@@ -146,6 +152,7 @@ static void SDL_Convert_F32_to_S16_Scalar(Sint16 *dst, const float *src, int num
 
     LOG_DEBUG_AUDIO_CONVERT("F32", "S16");
 
+    SDL_AUDIO_UNROLL_LOOP
     for (i = 0; i < num_samples; ++i) {
         /* 1) Shift the float range from [-1.0, 1.0] to [383.0, 385.0]
          * 2) Shift the integer range from [0x43BF8000, 0x43C08000] to [-32768, 32768]
@@ -167,6 +174,7 @@ static void SDL_Convert_F32_to_S32_Scalar(Sint32 *dst, const float *src, int num
 
     LOG_DEBUG_AUDIO_CONVERT("F32", "S32");
 
+    SDL_AUDIO_UNROLL_LOOP
     for (i = 0; i < num_samples; ++i) {
         /* 1) Shift the float range from [-1.0, 1.0] to [-2147483648.0, 2147483648.0]
          * 2) Set values outside the [-2147483648.0, 2147483647.0] range to -2147483648.0
@@ -183,12 +191,11 @@ static void SDL_Convert_F32_to_S32_Scalar(Sint32 *dst, const float *src, int num
     }
 }
 
-#undef SIGNMASK
-
 static void SDL_Convert_Swap16_Scalar(Uint16 *dst, const Uint16 *src, int num_samples)
 {
     int i;
 
+    SDL_AUDIO_UNROLL_LOOP
     for (i = 0; i < num_samples; ++i) {
         dst[i] = SDL_Swap16(src[i]);
     }
@@ -198,12 +205,115 @@ static void SDL_Convert_Swap32_Scalar(Uint32 *dst, const Uint32 *src, int num_sa
 {
     int i;
 
+    SDL_AUDIO_UNROLL_LOOP
     for (i = 0; i < num_samples; ++i) {
         dst[i] = SDL_Swap32(src[i]);
     }
 }
 
 // end fallback scalar converters
+
+#ifdef SDL_PSEUDO_SIMD
+#include "../SDL_psimd_c.h"
+
+// Four samples at a time. dst and src may be the same.
+static void SDL_Convert_Swap16_PSIMD(Uint16 *dst, const Uint16 *src, int num_samples)
+{
+    SDL_PSIMD_CONSTANTS(k);
+
+    for (; num_samples > 0 && ((uintptr_t)dst & 7); --num_samples, ++dst, ++src) {
+        *dst = SDL_Swap16(*src);
+    }
+    if ((uintptr_t)src & 7) {
+        for (; num_samples >= 8; num_samples -= 8, dst += 8, src += 8) {
+            const psimd_t x = PSIMD_LOAD_ANY(src), y = PSIMD_LOAD_ANY(src + 4);
+            PSIMD_STORE(dst, psimd_swap_bytes16(k, x));
+            PSIMD_STORE(dst + 4, psimd_swap_bytes16(k, y));
+        }
+    } else {
+        for (; num_samples >= 8; num_samples -= 8, dst += 8, src += 8) {
+            const psimd_t x = PSIMD_LOAD(src), y = PSIMD_LOAD(src + 4);
+            PSIMD_STORE(dst, psimd_swap_bytes16(k, x));
+            PSIMD_STORE(dst + 4, psimd_swap_bytes16(k, y));
+        }
+    }
+    for (; num_samples > 0; --num_samples, ++dst, ++src) {
+        *dst = SDL_Swap16(*src);
+    }
+}
+
+/* The steps of the scalar function for 16 samples: the first with the FPU, the
+   others in 64-bit registers. Samples that need the clamp are rare, so it is
+   done only for a group that has one. */
+static void SDL_Convert_F32_to_S16_PSIMD(Sint16 *dst, const float *src, int num_samples)
+{
+    const psimd_t base = SDL_UINT64_C(0x43BF800043BF8000); // -1.0f after the shift
+    const psimd_t flip = SDL_UINT64_C(0x8000800080008000);
+    const psimd_t outside = SDL_UINT64_C(0xFFFF0000FFFF0000);
+    const float shift = 384.0f;
+    union
+    {
+        float f32[16];
+        Uint32 u32[16];
+        psimd_word two[8];
+    } x;
+    int i;
+
+    LOG_DEBUG_AUDIO_CONVERT("F32", "S16 (using pseudo-SIMD)");
+
+#define CONVERT_ONE(bits)                             \
+    {                                                 \
+        Uint32 y = (bits) - 0x43C00000u;              \
+        Uint32 z = 0x7FFFu - (y ^ SIGNMASK(y));       \
+        y = y ^ (z & SIGNMASK(z));                    \
+        dst[i] = (Sint16)(y & 0xFFFF);                \
+    }
+
+    for (; num_samples >= 16; num_samples -= 16, dst += 16, src += 16) {
+        psimd_t bad = 0;
+        psimd_t packed[4];
+
+        for (i = 0; i < 16; i += 4) {
+            float a = src[i], b = src[i + 1], c = src[i + 2], d = src[i + 3];
+            a += shift; b += shift; c += shift; d += shift;
+            x.f32[i] = a; x.f32[i + 1] = b; x.f32[i + 2] = c; x.f32[i + 3] = d;
+        }
+        SDL_CompilerBarrier();
+        for (i = 0; i < 4; ++i) {
+            psimd_t p = x.two[2 * i] - base, q = x.two[2 * i + 1] - base; // 0 to 65535 if no clamp is needed
+            bad |= p | q;
+            p |= p >> 16;
+            q |= q >> 16;
+#if PSIMD_BIG_ENDIAN
+            packed[i] = ((p << 32) | (Uint32)q) ^ flip;
+#else
+            packed[i] = ((q << 32) | (Uint32)p) ^ flip;
+#endif
+        }
+        if (bad & outside) {
+            for (i = 0; i < 16; ++i) {
+                CONVERT_ONE(x.u32[i])
+            }
+        } else if ((uintptr_t)dst & 7) {
+            for (i = 0; i < 4; ++i) {
+                PSIMD_STORE_ANY(dst + 4 * i, packed[i]);
+            }
+        } else {
+            for (i = 0; i < 4; ++i) {
+                PSIMD_STORE(dst + 4 * i, packed[i]);
+            }
+        }
+    }
+    for (i = 0; i < num_samples; ++i) {
+        union float_bits u;
+        u.f32 = src[i] + shift;
+        CONVERT_ONE(u.u32)
+    }
+#undef CONVERT_ONE
+}
+#endif // SDL_PSEUDO_SIMD
+
+#undef SIGNMASK
 
 // Convert forwards, when sizeof(*src) >= sizeof(*dst)
 #define CONVERT_16_FWD(CVT1, CVT16)                          \
@@ -954,6 +1064,10 @@ void SDL_ChooseAudioConverters(void)
         SET_CONVERTER_FUNCS(Scalar);
     }
 
+#ifdef SDL_PSEUDO_SIMD
+    SDL_Convert_Swap16 = SDL_Convert_Swap16_PSIMD;
+#endif
+
 #undef SET_CONVERTER_FUNCS
 
 #define SET_CONVERTER_FUNCS(fntype) \
@@ -979,6 +1093,10 @@ void SDL_ChooseAudioConverters(void)
     {
         SET_CONVERTER_FUNCS(Scalar);
     }
+
+#ifdef SDL_PSEUDO_SIMD
+    SDL_Convert_F32_to_S16 = SDL_Convert_F32_to_S16_PSIMD;
+#endif
 
 #undef SET_CONVERTER_FUNCS
 

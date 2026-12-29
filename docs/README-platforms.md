@@ -11,6 +11,7 @@ SDL3 has been known to work on the following platforms at some point:
 - [Haiku OS](README-haiku.md)
 - [HarmonyOS/OpenHarmony](README-harmonyos.md)
 - [iOS](README-ios.md)
+- [IRIX](README-irix.md)
 - [Linux](README-linux.md)
 - [macOS](README-macos.md) (10.14 and later)
 - [NetBSD](README-bsd.md)

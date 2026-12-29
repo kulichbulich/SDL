@@ -365,6 +365,12 @@ float SDL_modff(float x, float *y)
 
 double SDL_pow(double x, double y)
 {
+#ifdef SDL_PLATFORM_IRIX
+    // IRIX's libm is older than C99 and returns NaN for these
+    if (x == 1.0 || (x == -1.0 && SDL_isinf(y))) {
+        return 1.0;
+    }
+#endif
 #ifdef HAVE_POW
     return pow(x, y);
 #else
@@ -374,6 +380,11 @@ double SDL_pow(double x, double y)
 
 float SDL_powf(float x, float y)
 {
+#ifdef SDL_PLATFORM_IRIX
+    if (x == 1.0f || (x == -1.0f && SDL_isinff(y))) {
+        return 1.0f;
+    }
+#endif
 #ifdef HAVE_POWF
     return powf(x, y);
 #else

@@ -362,6 +362,17 @@ SDL_X11_SYM(void,XShapeCombineMask,(Display *dpy,Window dest,int dest_kind,int x
 SDL_X11_SYM(void,XShapeCombineRegion,(Display *a,Window b,int c,int d,int e,Region f,int g))
 #endif
 
+// Display modes on IRIX. A module of its own, so that a missing libXsgivc.so disables this and nothing else.
+#ifdef SDL_VIDEO_DRIVER_X11_SGIVC
+SDL_X11_MODULE(SGIVC)
+SDL_X11_SYM(Status,XSGIvcQueryVersion,(Display *a,int *b,int *c))
+SDL_X11_SYM(Status,XSGIvcQueryVideoScreenInfo,(Display *a,int b,XSGIvcScreenInfo *c))
+SDL_X11_SYM(Status,XSGIvcQueryChannelInfo,(Display *a,int b,int c,XSGIvcChannelInfo **d))
+SDL_X11_SYM(XSGIvcVideoFormatInfo*,XSGIvcListVideoFormats,(Display *a,int b,int c,const XSGIvcVideoFormatInfo *d,unsigned long e,Bool f,int g,int *h))
+SDL_X11_SYM(Status,XSGIvcLoadVideoFormatByName,(Display *a,int b,int c,const char *d))
+SDL_X11_SYM(void,XSGIvcFreeVideoFormatInfo,(XSGIvcVideoFormatInfo *a))
+#endif
+
 #undef SDL_X11_MODULE
 #undef SDL_X11_SYM
 

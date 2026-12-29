@@ -652,7 +652,17 @@ bool X11_CreateWindow(SDL_VideoDevice *_this, SDL_Window *window, SDL_Properties
     xattr.background_pixmap = None;
     xattr.border_pixel = 0;
 
-    if (visual->class == DirectColor) {
+    if (visual->class == PseudoColor) {
+        /* The colormap is the palette of the window, so it has to be writable.
+           X11_UpdateWindowFramebuffer() copies the palette of the window
+           surface into it. */
+        xattr.colormap =
+            X11_XCreateColormap(display, RootWindow(display, screen),
+                                visual, AllocAll);
+        if (!xattr.colormap) {
+            return SDL_SetError("Could not create writable colormap");
+        }
+    } else if (visual->class == DirectColor) {
         xattr.colormap =
             X11_XCreateColormap(display, RootWindow(display, screen),
                                 visual, AllocAll);
@@ -864,7 +874,7 @@ bool X11_CreateWindow(SDL_VideoDevice *_this, SDL_Window *window, SDL_Properties
     }
 #endif /* SDL_VIDEO_DRIVER_X11_XSYNC */
 
-#ifdef SDL_VIDEO_DRIVER_X11_XSHAPE
+#if defined(SDL_VIDEO_DRIVER_X11_XSHAPE) && defined(ShapeInput)
     // Tooltips do not receive input
     if (window->flags & SDL_WINDOW_TOOLTIP) {
         Region region = X11_XCreateRegion();
@@ -1816,6 +1826,20 @@ void X11_RestoreWindow(SDL_VideoDevice *_this, SDL_Window *window)
 }
 
 // This asks the Window Manager to handle fullscreen for us. This is the modern way.
+/* A window with a colormap of its own has the right colors only while that
+   colormap is installed. The window manager installs it for a window that has
+   the focus, but not necessarily for a fullscreen one. */
+static void X11_InstallWindowColormap(SDL_WindowData *data, bool install)
+{
+    if (data->visual->class == DirectColor || data->visual->class == PseudoColor) {
+        if (install) {
+            X11_XInstallColormap(data->videodata->display, data->colormap);
+        } else {
+            X11_XUninstallColormap(data->videodata->display, data->colormap);
+        }
+    }
+}
+
 static SDL_FullscreenResult X11_SetWindowFullscreenViaWM(SDL_VideoDevice *_this, SDL_Window *window, SDL_VideoDisplay *_display, SDL_FullscreenOp fullscreen)
 {
     SDL_WindowData *data = window->internal;
@@ -1929,13 +1953,7 @@ static SDL_FullscreenResult X11_SetWindowFullscreenViaWM(SDL_VideoDevice *_this,
         X11_SetNetWMState(_this, data->xwindow, flags);
     }
 
-    if (data->visual->class == DirectColor) {
-        if (fullscreen) {
-            X11_XInstallColormap(display, data->colormap);
-        } else {
-            X11_XUninstallColormap(display, data->colormap);
-        }
-    }
+    X11_InstallWindowColormap(data, fullscreen);
 
     return SDL_FULLSCREEN_PENDING;
 }
@@ -1985,7 +2003,10 @@ static SDL_FullscreenResult X11_SetWindowFullscreenLegacy(SDL_VideoDevice *_this
         X11_XMoveWindow(display, data->xwindow, rect.x, rect.y);
         X11_XResizeWindow(display, data->xwindow, rect.w, rect.h);
         X11_XRaiseWindow(display, data->xwindow);
+        X11_InstallWindowColormap(data, true);
     } else {
+        X11_InstallWindowColormap(data, false);
+
         data->pending_operation |= X11_PENDING_OP_MOVE | X11_PENDING_OP_RESIZE;
         data->expected.x = window->windowed.x;
         data->expected.y = window->windowed.y;
@@ -2256,6 +2277,7 @@ void X11_DestroyWindow(SDL_VideoDevice *_this, SDL_Window *window)
             X11_XDestroyWindow(display, data->xwindow);
             X11_XFlush(display);
         }
+        SDL_free(data->colormap_colors);
         SDL_free(data);
 
 #ifdef SDL_VIDEO_DRIVER_X11_XFIXES

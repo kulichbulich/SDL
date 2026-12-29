@@ -74,6 +74,9 @@
 #ifdef SDL_VIDEO_DRIVER_X11_XTEST
 #include <X11/extensions/XTest.h>
 #endif
+#ifdef SDL_VIDEO_DRIVER_X11_SGIVC
+#include <X11/extensions/XSGIvc.h>
+#endif
 
 #ifdef __cplusplus
 extern "C" {

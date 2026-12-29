@@ -44,11 +44,22 @@ static bool send_backgrounding_pending = false;
 static bool send_foregrounding_pending = false;
 #endif
 
+/* IRIX 6.5 declares signal handlers without a prototype, void (*)(). C23 reads
+   that as (void), so passing a void (*)(int) is an error there. Headers that
+   have been fixed for C23 declare void (*)(int) instead. SIG_DFL has the
+   handler type of whichever headers are in use, so cast to that. The signal
+   number arrives either way, the MIPS ABI passes it in a register. */
+#if defined(SDL_PLATFORM_IRIX) && defined(__GNUC__)
+#define SDL_SIGHANDLER(fn) ((__typeof__(SIG_DFL))(fn))
+#else
+#define SDL_SIGHANDLER(fn) (fn)
+#endif
+
 static void SDL_HandleSIG(int sig)
 {
 #ifndef HAVE_SIGACTION
     // Reset the signal handler if it was installed with signal()
-    (void)signal(sig, SDL_HandleSIG);
+    (void)signal(sig, SDL_SIGHANDLER(SDL_HandleSIG));
 #endif
 
     // Send a quit event next time the event loop pumps.
@@ -77,15 +88,15 @@ static void SDL_EventSignal_Init(const int sig)
 
     sigaction(sig, NULL, &action);
 #ifdef HAVE_SA_SIGACTION
-    if (action.sa_handler == SIG_DFL && (void (*)(int))action.sa_sigaction == SIG_DFL) {
+    if (action.sa_handler == SIG_DFL && SDL_SIGHANDLER((void (*)(int))action.sa_sigaction) == SIG_DFL) {
 #else
     if (action.sa_handler == SIG_DFL) {
 #endif
-        action.sa_handler = SDL_HandleSIG;
+        action.sa_handler = SDL_SIGHANDLER(SDL_HandleSIG);
         sigaction(sig, &action, NULL);
     }
 #elif defined(HAVE_SIGNAL_H)
-    void (*ohandler)(int) = signal(sig, SDL_HandleSIG);
+    void (*ohandler)(int) = signal(sig, SDL_SIGHANDLER(SDL_HandleSIG));
     if (ohandler != SIG_DFL) {
         signal(sig, ohandler);
     }
@@ -97,7 +108,7 @@ static void SDL_EventSignal_Quit(const int sig)
 #ifdef HAVE_SIGACTION
     struct sigaction action;
     sigaction(sig, NULL, &action);
-    if (action.sa_handler == SDL_HandleSIG) {
+    if (action.sa_handler == SDL_SIGHANDLER(SDL_HandleSIG)) {
         action.sa_handler = SIG_DFL;
         sigaction(sig, &action, NULL);
     }

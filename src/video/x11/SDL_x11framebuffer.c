@@ -143,6 +143,47 @@ bool X11_CreateWindowFramebuffer(SDL_VideoDevice *_this, SDL_Window *window, SDL
     return true;
 }
 
+/* The palette of an indexed window surface is the colormap of the window, but
+   nothing tells the video driver when the application changes it. So compare it
+   with what is in the colormap before each update. The version of the palette is
+   not enough for that: a surface can get another palette, or the window another
+   surface, whose version is the same. */
+static void X11_SyncFramebufferPalette(SDL_Window *window)
+{
+    SDL_WindowData *data = window->internal;
+    const SDL_Palette *palette;
+    XColor cells[256];
+    int i, ncolors;
+
+    if (data->visual->class != PseudoColor || !window->surface || (window->flags & SDL_WINDOW_EXTERNAL)) {
+        return; // the colormap of an external window is not ours to change
+    }
+    palette = SDL_GetSurfacePalette(window->surface);
+    if (!palette) {
+        return;
+    }
+    ncolors = SDL_min(palette->ncolors, SDL_min(data->visual->map_entries, (int)SDL_arraysize(cells)));
+
+    if (!data->colormap_colors) {
+        data->colormap_colors = (SDL_Color *)SDL_calloc(SDL_arraysize(cells), sizeof(SDL_Color));
+        if (!data->colormap_colors) {
+            return;
+        }
+    } else if (SDL_memcmp(data->colormap_colors, palette->colors, ncolors * sizeof(SDL_Color)) == 0) {
+        return;
+    }
+    SDL_memcpy(data->colormap_colors, palette->colors, ncolors * sizeof(SDL_Color));
+
+    for (i = 0; i < ncolors; ++i) {
+        cells[i].pixel = i;
+        cells[i].red = palette->colors[i].r * 0x101; // 0xFF -> 0xFFFF
+        cells[i].green = palette->colors[i].g * 0x101;
+        cells[i].blue = palette->colors[i].b * 0x101;
+        cells[i].flags = DoRed | DoGreen | DoBlue;
+    }
+    X11_XStoreColors(data->videodata->display, data->colormap, cells, ncolors);
+}
+
 bool X11_UpdateWindowFramebuffer(SDL_VideoDevice *_this, SDL_Window *window, const SDL_Rect *rects,
                                 int numrects)
 {
@@ -153,6 +194,8 @@ bool X11_UpdateWindowFramebuffer(SDL_VideoDevice *_this, SDL_Window *window, con
     int window_w, window_h;
 
     SDL_GetWindowSizeInPixels(window, &window_w, &window_h);
+
+    X11_SyncFramebufferPalette(window);
 
 #ifndef NO_SHARED_MEMORY
     if (data->use_mitshm) {

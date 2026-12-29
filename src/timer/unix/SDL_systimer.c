@@ -54,8 +54,14 @@
 // See fix: https://github.com/torvalds/linux/commit/dbb236c1ceb697a559e0694ac4c9e7b9131d0b16
 #if defined(CLOCK_MONOTONIC_RAW) && !defined(__ANDROID__)
 #define SDL_MONOTONIC_CLOCK CLOCK_MONOTONIC_RAW
-#else
+#elif defined(CLOCK_MONOTONIC)
 #define SDL_MONOTONIC_CLOCK CLOCK_MONOTONIC
+#else
+/* IRIX 6.5 has CLOCK_REALTIME, CLOCK_SGI_CYCLE and CLOCK_SGI_FAST only.
+   CLOCK_SGI_CYCLE is the free-running hardware counter, and it wraps: on some
+   machines it is narrow, and every wrap would make the time jump backwards.
+   CLOCK_REALTIME can be set, but it does not wrap. */
+#define SDL_MONOTONIC_CLOCK CLOCK_REALTIME
 #endif
 #endif
 
