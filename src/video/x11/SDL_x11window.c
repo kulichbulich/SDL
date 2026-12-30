@@ -775,6 +775,13 @@ bool X11_CreateWindow(SDL_VideoDevice *_this, SDL_Window *window, SDL_Properties
         sizehints->y = win_y;
         sizehints->flags |= USPosition;
     }
+#ifdef SDL_PLATFORM_IRIX
+    /* 4Dwm makes the first window after its own start as large as the desktop
+     * if the window comes with no hints at all. */
+    sizehints->width = window->floating.w;
+    sizehints->height = window->floating.h;
+    sizehints->flags |= PSize;
+#endif
 
     // Setup the input hints so we get keyboard input
     wmhints = X11_XAllocWMHints();
