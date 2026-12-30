@@ -461,10 +461,48 @@ static bool X11_WarpMouseGlobal(float x, float y)
 
 static bool X11_SetRelativeMouseMode(bool enabled)
 {
-    if (!X11_Xinput2IsInitialized()) {
-        return SDL_Unsupported();
+    if (enabled && !X11_Xinput2IsInitialized()) {
+        // X11_HandleRelativeMotion() makes relative motion out of the positions
+        const SDL_Mouse *mouse = SDL_GetMouse();
+        SDL_VideoData *videodata = SDL_GetVideoDevice()->internal;
+
+        videodata->relative_warp_pending = false;
+        videodata->relative_last_position.x = (int)mouse->x;
+        videodata->relative_last_position.y = (int)mouse->y;
     }
     return true;
+}
+
+/* Relative mode for an X server without XInput2 (IRIX): report how far the
+   pointer moved since the last event, and take it back to the middle of the window
+   before it reaches an edge. */
+void X11_HandleRelativeMotion(SDL_WindowData *data, int x, int y)
+{
+    SDL_VideoData *videodata = data->videodata;
+    SDL_Window *window = data->window;
+    const int center_x = window->w / 2;
+    const int center_y = window->h / 2;
+    const int dx = x - videodata->relative_last_position.x;
+    const int dy = y - videodata->relative_last_position.y;
+
+    videodata->relative_last_position.x = x;
+    videodata->relative_last_position.y = y;
+
+    if (videodata->relative_warp_pending && x == center_x && y == center_y) {
+        videodata->relative_warp_pending = false; // that was us
+        return;
+    }
+
+    if (dx || dy) {
+        SDL_SendMouseMotion(0, window, SDL_GLOBAL_MOUSE_ID, true, (float)dx, (float)dy);
+    }
+
+    if (!videodata->relative_warp_pending &&
+        (SDL_abs(x - center_x) > window->w / 4 || SDL_abs(y - center_y) > window->h / 4)) {
+        X11_XWarpPointer(videodata->display, None, data->xwindow, 0, 0, 0, 0, center_x, center_y);
+        X11_XFlush(videodata->display);
+        videodata->relative_warp_pending = true;
+    }
 }
 
 static bool X11_CaptureMouse(SDL_Window *window)

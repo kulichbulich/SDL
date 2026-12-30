@@ -137,6 +137,10 @@ struct SDL_VideoData
     SDL_Point global_mouse_position;
     Uint32 global_mouse_buttons;
 
+    // Relative mouse mode without XInput2
+    bool relative_warp_pending;
+    SDL_Point relative_last_position;
+
     unsigned long xinput_last_button_serial;
     unsigned long xinput_last_key_serial;
     int xinput_last_keyboard_device;

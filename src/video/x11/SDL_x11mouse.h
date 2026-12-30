@@ -26,5 +26,6 @@
 extern void X11_InitMouse(SDL_VideoDevice *_this);
 extern void X11_QuitMouse(SDL_VideoDevice *_this);
 extern void X11_SetHitTestCursor(SDL_HitTestResult rc);
+extern void X11_HandleRelativeMotion(SDL_WindowData *data, int x, int y);
 
 #endif // SDL_x11mouse_h_

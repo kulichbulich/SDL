@@ -29,6 +29,7 @@ On the SGI, `LD_LIBRARYN32_PATH` tells programs where `libSDL3.so.0` is.
 
 - **Video:** X11, with OpenGL through GLX. There is no Vulkan and no OpenGL ES.
 - **Sound:** playback only, no recording. The driver is called `dmedia`.
+- **Mouse:** relative mode too. The X server of IRIX has no XInput2, so SDL calculates the motion from the positions of the pointer and moves the pointer back to the middle of the window before it reaches an edge.
 - **Not there:** joysticks and game controllers, haptic devices, cameras, sensors.
 
 ## Display modes

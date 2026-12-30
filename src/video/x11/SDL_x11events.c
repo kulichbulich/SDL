@@ -1916,6 +1916,8 @@ static void X11_DispatchEvent(SDL_VideoDevice *_this, XEvent *xevent)
 
             X11_ProcessHitTest(_this, data, (float)xevent->xmotion.x, (float)xevent->xmotion.y, false);
             SDL_SendMouseMotion(0, data->window, SDL_GLOBAL_MOUSE_ID, false, (float)xevent->xmotion.x, (float)xevent->xmotion.y);
+        } else if (!X11_Xinput2IsInitialized()) {
+            X11_HandleRelativeMotion(data, xevent->xmotion.x, xevent->xmotion.y);
         }
     } break;
 
