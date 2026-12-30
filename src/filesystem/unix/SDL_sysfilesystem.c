@@ -46,6 +46,11 @@
 #include <process.h>
 #endif
 
+#if defined(SDL_PLATFORM_IRIX)
+#include <sys/ioctl.h>
+#include <sys/procfs.h>
+#endif
+
 static char *readSymLink(const char *path)
 {
     char *result = NULL;
@@ -276,6 +281,22 @@ char *SDL_SYS_GetBasePath(void)
 
 char *SDL_SYS_GetExeName(void)
 {
+#ifdef SDL_PLATFORM_IRIX
+    // The path isn't known, but /proc has the name.
+    char *name = NULL;
+    char proc[32];
+    prpsinfo_t info;
+    SDL_snprintf(proc, sizeof(proc), "/proc/pinfo/%05d", (int)getpid());
+    const int fd = open(proc, O_RDONLY);
+    if (fd >= 0) {
+        if (ioctl(fd, PIOCPSINFO, &info) == 0) {
+            info.pr_fname[sizeof(info.pr_fname) - 1] = '\0';
+            name = SDL_strdup(info.pr_fname);
+        }
+        close(fd);
+    }
+    return name;
+#else
     char *path = GetExePath();
     if (!path) {
         return NULL;
@@ -287,6 +308,7 @@ char *SDL_SYS_GetExeName(void)
     SDL_memmove(path, ptr + 1, slen);  // move filename string to start of SDL_realloc'd region.
     ptr = (char *) SDL_realloc(path, slen);  // try to shrink this allocation down a little.
     return ptr ? ptr : path;  // return shrunk buffer if shrink worked out, unchanged original buffer if not.
+#endif
 }
 
 
