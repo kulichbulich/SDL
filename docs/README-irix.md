@@ -64,9 +64,11 @@ The hint or environment variable `SDL_VIDEO_X11_SGIVC` changes this:
 - There are no shaders, so SDL converts YUV and 8-bit textures itself.
 - Custom blend modes cannot multiply a color by itself (`SRC_COLOR` as the source factor, `DST_COLOR` as the destination factor).
 
-SDL asks for 8 bits of red, green, blue and alpha if the program does not set the sizes. If there is no such visual, SDL takes one without alpha, or the one with the most bits of color. Newport graphics (Indy) have 4 bits of each color with two buffers. `SDL_GL_GetAttribute()` tells what the program got.
+SDL asks for 8 bits of red, green, blue and alpha if the program does not set the sizes. If there is no such visual, SDL takes one without alpha, or the one with the most bits of color. With two buffers, an O2 has 5 bits of each color and Newport graphics (Indy) have 4. `SDL_GL_GetAttribute()` tells what the program got.
 
-In an emulated Indy, which has no hardware for textures, the software renderer is about 5 times as fast as OpenGL. Not measured on an O2.
+On an O2 the OpenGL renderer waits for the retrace, so a frame takes at least 16.7 ms at 60 Hz. It is worth it for large windows: a game with 320x200 pixels, scaled to 640x400, takes 17 ms a frame with OpenGL and 41 ms in software, scaled to 1280x1000 it takes 33 and 175 ms (R5000, 200 MHz). In an emulated Indy, which has no hardware for textures, the software renderer is about 5 times as fast as OpenGL.
+
+**Call `glFinish()` before `glDeleteTextures()` in your own OpenGL code.** If a program frees a texture while the graphics of an O2 are still drawing, the kernel of IRIX 6.5.22 can panic (`KERNEL FAULT` in `crmFifoWait()`), and the machine stops. The same may happen when `glTexImage2D()` gives a texture another size. SDL does this for its own textures, and before it destroys a context or makes none current. So `SDL_DestroyTexture()` waits until everything is drawn: do not call it in every frame, use textures again.
 
 ## Pseudo-SIMD
 
