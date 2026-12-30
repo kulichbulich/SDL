@@ -664,7 +664,7 @@ static XVisualInfo *X11_GL_GetTransparentVisualInfo(Display *display, int screen
     return visualinfo;
 }
 
-XVisualInfo *X11_GL_GetVisual(SDL_VideoDevice *_this, Display *display, int screen, bool transparent)
+static XVisualInfo *X11_GL_FindVisual(SDL_VideoDevice *_this, Display *display, int screen, bool transparent)
 {
     // 64 seems nice.
     int attribs[64];
@@ -734,7 +734,40 @@ XVisualInfo *X11_GL_GetVisual(SDL_VideoDevice *_this, Display *display, int scre
         }
     }
 
-    if (!vinfo) {
+    return vinfo;
+}
+
+XVisualInfo *X11_GL_GetVisual(SDL_VideoDevice *_this, Display *display, int screen, bool transparent)
+{
+    XVisualInfo *vinfo = X11_GL_FindVisual(_this, display, screen, transparent);
+
+#ifdef SDL_PLATFORM_IRIX
+    if (!vinfo && _this->gl_data) {
+        /* SDL asks for 8 bits of red, green, blue and alpha if the program does
+           not say anything. Newport graphics (Indy, Indigo2 XL) have 4, 4, 4
+           and 0 with two buffers. Do without alpha, then take the most bits
+           of color that there are. */
+        const int red_size = _this->gl_config.red_size;
+        const int green_size = _this->gl_config.green_size;
+        const int blue_size = _this->gl_config.blue_size;
+        const int alpha_size = _this->gl_config.alpha_size;
+
+        _this->gl_config.alpha_size = 0;
+        vinfo = X11_GL_FindVisual(_this, display, screen, transparent);
+        if (!vinfo) {
+            _this->gl_config.red_size = 1;
+            _this->gl_config.green_size = 1;
+            _this->gl_config.blue_size = 1;
+            vinfo = X11_GL_FindVisual(_this, display, screen, transparent);
+        }
+        _this->gl_config.red_size = red_size;
+        _this->gl_config.green_size = green_size;
+        _this->gl_config.blue_size = blue_size;
+        _this->gl_config.alpha_size = alpha_size;
+    }
+#endif
+
+    if (!vinfo && _this->gl_data) {
         SDL_SetError("Couldn't find matching GLX visual");
     }
     return vinfo;
