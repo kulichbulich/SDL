@@ -114,6 +114,12 @@ typedef struct
 #include "SDL_glfuncs.h"
 #undef SDL_PROC
 
+    // OpenGL 1.4; NULL if there is only glBlendFunc()
+    PFNGLBLENDFUNCSEPARATEPROC glBlendFuncSeparate;
+
+    // GL_CLAMP_TO_EDGE, or GL_CLAMP if OpenGL is too old for it
+    GLint clamp_mode;
+
     // Multitexture support
     bool GL_ARB_multitexture_supported;
     PFNGLACTIVETEXTUREARBPROC glActiveTextureARB;
@@ -394,6 +400,7 @@ static GLenum GetBlendEquation(SDL_BlendOperation operation)
 
 static bool GL_SupportsBlendMode(SDL_Renderer *renderer, SDL_BlendMode blendMode)
 {
+    GL_RenderData *data = (GL_RenderData *)renderer->internal;
     SDL_BlendFactor srcColorFactor = SDL_GetBlendModeSrcColorFactor(blendMode);
     SDL_BlendFactor srcAlphaFactor = SDL_GetBlendModeSrcAlphaFactor(blendMode);
     SDL_BlendOperation colorOperation = SDL_GetBlendModeColorOperation(blendMode);
@@ -411,6 +418,13 @@ static bool GL_SupportsBlendMode(SDL_Renderer *renderer, SDL_BlendMode blendMode
     }
     if (colorOperation != alphaOperation) {
         return false;
+    }
+    if (!data->glBlendFuncSeparate) {
+        // Before OpenGL 1.4 a color cannot be multiplied by itself
+        if (srcColorFactor == SDL_BLENDFACTOR_SRC_COLOR || srcColorFactor == SDL_BLENDFACTOR_ONE_MINUS_SRC_COLOR ||
+            dstColorFactor == SDL_BLENDFACTOR_DST_COLOR || dstColorFactor == SDL_BLENDFACTOR_ONE_MINUS_DST_COLOR) {
+            return false;
+        }
     }
     return true;
 }
@@ -476,23 +490,23 @@ static bool SetTextureScaleMode(GL_RenderData *data, GLenum textype, SDL_PixelFo
     return true;
 }
 
-static GLint TranslateAddressMode(SDL_TextureAddressMode addressMode)
+static GLint TranslateAddressMode(GL_RenderData *data, SDL_TextureAddressMode addressMode)
 {
     switch (addressMode) {
     case SDL_TEXTURE_ADDRESS_CLAMP:
-        return GL_CLAMP_TO_EDGE;
+        return data->clamp_mode;
     case SDL_TEXTURE_ADDRESS_WRAP:
         return GL_REPEAT;
     default:
         SDL_assert(!"Unknown texture address mode");
-        return GL_CLAMP_TO_EDGE;
+        return data->clamp_mode;
     }
 }
 
 static void SetTextureAddressMode(GL_RenderData *data, GLenum textype, SDL_TextureAddressMode addressModeU, SDL_TextureAddressMode addressModeV)
 {
-    data->glTexParameteri(textype, GL_TEXTURE_WRAP_S, TranslateAddressMode(addressModeU));
-    data->glTexParameteri(textype, GL_TEXTURE_WRAP_T, TranslateAddressMode(addressModeV));
+    data->glTexParameteri(textype, GL_TEXTURE_WRAP_S, TranslateAddressMode(data, addressModeU));
+    data->glTexParameteri(textype, GL_TEXTURE_WRAP_T, TranslateAddressMode(data, addressModeV));
 }
 
 static bool GL_CreatePalette(SDL_Renderer *renderer, SDL_TexturePalette *palette)
@@ -1190,10 +1204,16 @@ static bool SetDrawState(GL_RenderData *data, const SDL_RenderCommand *cmd, cons
             data->glDisable(GL_BLEND);
         } else {
             data->glEnable(GL_BLEND);
-            data->glBlendFuncSeparate(GetBlendFunc(SDL_GetBlendModeSrcColorFactor(blend)),
-                                      GetBlendFunc(SDL_GetBlendModeDstColorFactor(blend)),
-                                      GetBlendFunc(SDL_GetBlendModeSrcAlphaFactor(blend)),
-                                      GetBlendFunc(SDL_GetBlendModeDstAlphaFactor(blend)));
+            if (data->glBlendFuncSeparate) {
+                data->glBlendFuncSeparate(GetBlendFunc(SDL_GetBlendModeSrcColorFactor(blend)),
+                                          GetBlendFunc(SDL_GetBlendModeDstColorFactor(blend)),
+                                          GetBlendFunc(SDL_GetBlendModeSrcAlphaFactor(blend)),
+                                          GetBlendFunc(SDL_GetBlendModeDstAlphaFactor(blend)));
+            } else {
+                // The alpha of the window will be wrong, but the colors are right
+                data->glBlendFunc(GetBlendFunc(SDL_GetBlendModeSrcColorFactor(blend)),
+                                  GetBlendFunc(SDL_GetBlendModeDstColorFactor(blend)));
+            }
             data->glBlendEquation(GetBlendEquation(SDL_GetBlendModeColorOperation(blend)));
         }
         data->drawstate.blend = blend;
@@ -1800,6 +1820,17 @@ static bool GL_SetVSync(SDL_Renderer *renderer, const int vsync)
     return true;
 }
 
+// Did the program or the user ask for a renderer by name, or does SDL look for one that works?
+static bool GL_RendererWasRequested(SDL_PropertiesID create_props)
+{
+    const char *name = SDL_GetStringProperty(create_props, SDL_PROP_RENDERER_CREATE_NAME_STRING, NULL);
+
+    if (!name) {
+        name = SDL_GetHint(SDL_HINT_RENDER_DRIVER);
+    }
+    return name && *name;
+}
+
 static bool GL_CreateRenderer(SDL_Renderer *renderer, SDL_Window *window, SDL_PropertiesID create_props)
 {
     GL_RenderData *data = NULL;
@@ -1957,6 +1988,16 @@ static bool GL_CreateRenderer(SDL_Renderer *renderer, SDL_Window *window, SDL_Pr
         SDL_SetNumberProperty(SDL_GetRendererProperties(renderer), SDL_PROP_RENDERER_MAX_TEXTURE_SIZE_NUMBER, value);
     }
 
+    data->glBlendFuncSeparate = (PFNGLBLENDFUNCSEPARATEPROC)SDL_GL_GetProcAddress("glBlendFuncSeparate");
+
+    if (real_major > 1 || (real_major == 1 && real_minor >= 2) ||
+        SDL_GL_ExtensionSupported("GL_SGIS_texture_edge_clamp") ||
+        SDL_GL_ExtensionSupported("GL_EXT_texture_edge_clamp")) {
+        data->clamp_mode = GL_CLAMP_TO_EDGE;
+    } else {
+        data->clamp_mode = GL_CLAMP;
+    }
+
     // Check for multitexture support
     if (SDL_GL_ExtensionSupported("GL_ARB_multitexture")) {
         data->glActiveTextureARB = (PFNGLACTIVETEXTUREARBPROC)SDL_GL_GetProcAddress("glActiveTextureARB");
@@ -2043,9 +2084,13 @@ static bool GL_CreateRenderer(SDL_Renderer *renderer, SDL_Window *window, SDL_Pr
             SDL_GL_GetProcAddress("glBindFramebufferEXT");
         data->glCheckFramebufferStatusEXT = (PFNGLCHECKFRAMEBUFFERSTATUSEXTPROC)
             SDL_GL_GetProcAddress("glCheckFramebufferStatusEXT");
-    } else {
+    } else if (!GL_RendererWasRequested(create_props)) {
+        /* Programs expect that they can draw to a texture, so leave them to a
+           renderer that can do it, unless this one was asked for. */
         SDL_SetError("Can't create render targets, GL_EXT_framebuffer_object not available");
         goto error;
+    } else {
+        SDL_LogInfo(SDL_LOG_CATEGORY_RENDER, "OpenGL render targets not supported");
     }
 
     if ((real_major >= 3) || SDL_GL_ExtensionSupported("GL_EXT_framebuffer_sRGB") || SDL_GL_ExtensionSupported("GL_ARB_framebuffer_sRGB")) {

@@ -27,7 +27,7 @@ On the SGI, `LD_LIBRARYN32_PATH` tells programs where `libSDL3.so.0` is.
 
 ## What works
 
-- **Video:** X11, with OpenGL through GLX. There is no Vulkan and no OpenGL ES.
+- **Video:** X11, with OpenGL through GLX. There is no Vulkan and no OpenGL ES. `SDL_Renderer` draws in software if the program does not ask for OpenGL, see below.
 - **Sound:** playback only, no recording. The driver is called `dmedia`.
 - **Mouse:** relative mode too. The X server of IRIX has no XInput2, so SDL calculates the motion from the positions of the pointer and moves the pointer back to the middle of the window before it reaches an edge.
 - **Not there:** joysticks and game controllers, haptic devices, cameras, sensors.
@@ -45,6 +45,18 @@ The hint or environment variable `SDL_VIDEO_X11_SGIVC` changes this:
 | `all` | All formats, also those the X server does not know the monitor to accept |
 
 **Be careful with `all`:** the monitor may not be able to show such a format.
+
+## OpenGL
+
+`SDL_CreateRenderer()` without a name takes the software renderer. The OpenGL renderer has to be asked for, by its name `opengl` or with the environment variable `SDL_RENDER_DRIVER=opengl`, because it cannot do everything on IRIX:
+
+- There is no `GL_EXT_framebuffer_object`, so there are no textures with `SDL_TEXTUREACCESS_TARGET`. A program that draws to textures needs the software renderer.
+- There are no shaders, so SDL converts YUV and 8-bit textures itself.
+- Custom blend modes cannot multiply a color by itself (`SRC_COLOR` as the source factor, `DST_COLOR` as the destination factor).
+
+SDL asks for 8 bits of red, green, blue and alpha if the program does not set the sizes. If there is no such visual, SDL takes one without alpha, or the one with the most bits of color. Newport graphics (Indy) have 4 bits of each color with two buffers. `SDL_GL_GetAttribute()` tells what the program got.
+
+In an emulated Indy, which has no hardware for textures, the software renderer is about 5 times as fast as OpenGL. Not measured on an O2.
 
 ## Pseudo-SIMD
 
