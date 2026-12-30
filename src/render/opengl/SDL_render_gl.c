@@ -2079,6 +2079,9 @@ error:
     if (changed_window) {
         // Uh oh, better try to put it back...
         char *error = SDL_strdup(SDL_GetError());
+        // The context has to go before its window and the OpenGL library do
+        GL_DestroyRenderer(renderer);
+        renderer->internal = NULL;
         SDL_GL_SetAttribute(SDL_GL_CONTEXT_PROFILE_MASK, profile_mask);
         SDL_GL_SetAttribute(SDL_GL_CONTEXT_MAJOR_VERSION, major);
         SDL_GL_SetAttribute(SDL_GL_CONTEXT_MINOR_VERSION, minor);
