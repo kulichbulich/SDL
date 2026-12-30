@@ -32,6 +32,16 @@ On the SGI, `LD_LIBRARYN32_PATH` tells programs where `libSDL3.so.0` is.
 - **Mouse:** relative mode too. The X server of IRIX has no XInput2, so SDL calculates the motion from the positions of the pointer and moves the pointer back to the middle of the window before it reaches an edge.
 - **Not there:** joysticks and game controllers, haptic devices, cameras, sensors.
 
+## Colors
+
+The desktop of IRIX has 8 bits a pixel by default. SDL gives a window 24 bits even there, if the graphics have them, so a program does not have to do anything for full color.
+
+A program that draws with 256 colors is faster with an 8-bit window: the X server copies a quarter of the data, and changing the palette costs nothing. It has to ask for that with the hint or environment variable `SDL_VIDEO_X11_PALETTED`, set to `1` before it initializes the video subsystem. Its windows then have the format `SDL_PIXELFORMAT_INDEX8`. It draws into the surface from `SDL_GetWindowSurface()`, and the palette of this surface is the one on the screen.
+
+`SDL_Renderer` should not be used with such a window. For blending, SDL looks for the nearest color in the palette for each pixel: a small scene with blended textures took 2.8 seconds a frame on an O2 with an R5000, and 21 ms in a 24-bit window.
+
+`SDL_VIDEO_X11_VISUALID` chooses one visual by its number, as on every X11 system. `xdpyinfo` lists them.
+
 ## Display modes
 
 The X server of IRIX has no XRandR, but the video hardware can change its format (what `xsetmon` does). SDL offers the formats that are not larger than the X screen as fullscreen modes. Changing the format does not change the size of the X screen: a smaller format shows a part of it. SDL loads the old format again when it leaves fullscreen mode.

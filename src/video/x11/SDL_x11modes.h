@@ -25,6 +25,11 @@
 
 #include "SDL_x11settings.h"
 
+/* "1" takes an 8-bit PseudoColor visual if the X server has one. The windows
+   then have the format SDL_PIXELFORMAT_INDEX8, and the palette of a window
+   surface is the colormap of the window. "0" (default) prefers full color. */
+#define SDL_HINT_VIDEO_X11_PALETTED "SDL_VIDEO_X11_PALETTED"
+
 struct SDL_DisplayData
 {
     int screen;

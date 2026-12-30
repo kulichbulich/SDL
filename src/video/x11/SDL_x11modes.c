@@ -203,9 +203,30 @@ static bool get_visualinfo(Display *display, int screen, XVisualInfo *vinfo)
 
     depth = DefaultDepth(display, screen);
 
-    // At 8 bpp a palette of 256 colors out of 16.7M beats the fixed ones of RGB332
-    if (depth == 8 && match_usable_visual(display, screen, depth, PseudoColor, vinfo)) {
-        return true;
+    // A palette, if the program asked for one: the default visual if it has one, else any
+    if (SDL_GetHintBoolean(SDL_HINT_VIDEO_X11_PALETTED, false)) {
+        Visual *visual = DefaultVisual(display, screen);
+
+        if (depth == 8 && visual->class == PseudoColor && X11_GetVisualInfoFromVisual(display, visual, vinfo)) {
+            return true;
+        }
+        if (match_usable_visual(display, screen, 8, PseudoColor, vinfo)) {
+            return true;
+        }
+    }
+
+    if (depth == 8) {
+        /* The desktop of IRIX has 8 bpp by default, but the X server can show a
+           window with 24 on it. Blending needs that: with a palette SDL has to
+           look for the nearest color for each pixel. */
+        if (match_usable_visual(display, screen, 24, TrueColor, vinfo)) {
+            return true;
+        }
+
+        // At 8 bpp a palette of 256 colors out of 16.7M beats the fixed ones of RGB332
+        if (match_usable_visual(display, screen, depth, PseudoColor, vinfo)) {
+            return true;
+        }
     }
     if ((X11_UseDirectColorVisuals() &&
          match_usable_visual(display, screen, depth, DirectColor, vinfo)) ||
