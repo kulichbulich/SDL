@@ -1127,6 +1127,14 @@ static bool SDL_BlitSurfaceClippedScaled(SDL_Surface *src, const SDL_Rect *srcre
 {
     // We need to scale first, then blit into dst because we're clipping in the destination surface pixel coordinates
     bool result;
+
+#ifdef SDL_HAVE_RLE
+    // An RLE surface doesn't have its pixels in src->pixels, and scaling would decode it while we have changed that below
+    if (src->internal_flags & SDL_INTERNAL_SURFACE_RLEACCEL) {
+        SDL_UnRLESurface(src);
+    }
+#endif
+
     int saved_w = src->w;
     int saved_h = src->h;
     void *saved_pixels = src->pixels;

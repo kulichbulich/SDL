@@ -2137,6 +2137,78 @@ static int SDLCALL surface_testBlitsWithBadCoordinates(void *arg)
     return TEST_COMPLETED;
 }
 
+/**
+ * Tests that a surface with RLE keeps its pixels in a scaled blit that is clipped by the destination
+ */
+static int SDLCALL surface_testBlitScaledClippedRLE(void *arg)
+{
+    const SDL_Rect parts[] = { { 0, 0, 16, 16 }, { 3, 5, 9, 7 } };
+    const SDL_Rect clip = { 5, 4, 30, 29 };
+    const SDL_Rect dstrect = { 0, 0, 40, 40 };
+    int i, j, k;
+
+    for (i = 0; i < SDL_arraysize(parts); ++i) {
+        /* The same steps with and without RLE have to give the same pixels */
+        SDL_Surface *src[2], *dst[2];
+
+        for (j = 0; j < 2; ++j) {
+            src[j] = SDL_CreateSurface(16, 16, SDL_PIXELFORMAT_ARGB8888);
+            dst[j] = SDL_CreateSurface(40, 40, SDL_PIXELFORMAT_XRGB8888);
+            SDLTest_AssertCheck(src[j] != NULL && dst[j] != NULL, "Check that the surfaces are not NULL");
+            if (!src[j] || !dst[j]) {
+                return TEST_ABORTED;
+            }
+            for (k = 0; k < 16 * 16; ++k) {
+                /* Opaque and transparent pixels of different colors */
+                const Uint32 alpha = ((k / 3) % 2) ? 0xFF000000 : 0;
+                ((Uint32 *)((Uint8 *)src[j]->pixels + (k / 16) * src[j]->pitch))[k % 16] = alpha | ((0x4080C0 + k * 0x010203) & 0x00FFFFFF);
+            }
+            CHECK_FUNC(SDL_SetSurfaceBlendMode, (src[j], SDL_BLENDMODE_BLEND));
+            CHECK_FUNC(SDL_SetSurfaceRLE, (src[j], j == 1));
+        }
+
+        for (k = 0; k < 4; ++k) {
+            int x, y, different = 0;
+
+            for (j = 0; j < 2; ++j) {
+                CHECK_FUNC(SDL_FillSurfaceRect, (dst[j], NULL, 0));
+                if (k % 2 == 0) {
+                    /* This encodes the surface */
+                    CHECK_FUNC(SDL_BlitSurface, (src[j], NULL, dst[j], NULL));
+                } else {
+                    CHECK_FUNC(SDL_SetSurfaceClipRect, (dst[j], &clip));
+                    CHECK_FUNC(SDL_BlitSurfaceScaled, (src[j], &parts[i], dst[j], &dstrect, SDL_SCALEMODE_NEAREST));
+                    CHECK_FUNC(SDL_SetSurfaceClipRect, (dst[j], NULL));
+                }
+            }
+            for (y = 0; y < dst[0]->h; ++y) {
+                const Uint32 *row0 = (const Uint32 *)((const Uint8 *)dst[0]->pixels + y * dst[0]->pitch);
+                const Uint32 *row1 = (const Uint32 *)((const Uint8 *)dst[1]->pixels + y * dst[1]->pitch);
+                for (x = 0; x < dst[0]->w; ++x) {
+                    if ((row0[x] ^ row1[x]) & 0x00FFFFFF) {
+                        ++different;
+                    }
+                }
+            }
+            SDLTest_AssertCheck(different == 0, "Part %d, %s blit %d, pixels that differ with and without RLE, expected: 0, got: %d", i, (k % 2) ? "scaled" : "plain", k / 2, different);
+        }
+
+        CHECK_FUNC(SDL_LockSurface, (src[1]));
+        SDLTest_AssertCheck(src[1]->pixels != NULL, "Check that the surface with RLE has pixels when it is locked");
+        if (src[1]->pixels) {
+            SDLTest_AssertCheck(SDL_memcmp(src[0]->pixels, src[1]->pixels, 16 * src[0]->pitch) == 0, "Check that they are the original ones");
+        }
+        SDL_UnlockSurface(src[1]);
+
+        for (j = 0; j < 2; ++j) {
+            SDL_DestroySurface(src[j]);
+            SDL_DestroySurface(dst[j]);
+        }
+    }
+
+    return TEST_COMPLETED;
+}
+
 static int SDLCALL surface_testOverflow(void *arg)
 {
     char buf[1024];
@@ -2943,6 +3015,10 @@ static const SDLTest_TestCaseReference surfaceTestCompleteSurfaceConversion = {
     surface_testCompleteSurfaceConversion, "surface_testCompleteSurfaceConversion", "Tests surface conversion across all pixel formats", TEST_ENABLED
 };
 
+static const SDLTest_TestCaseReference surfaceTestBlitScaledClippedRLE = {
+    surface_testBlitScaledClippedRLE, "surface_testBlitScaledClippedRLE", "Tests clipped and scaled blits of a surface with RLE.", TEST_ENABLED
+};
+
 static const SDLTest_TestCaseReference surfaceTestBlitColorMod = {
     surface_testBlitColorMod, "surface_testBlitColorMod", "Tests some blitting routines with color mod.", TEST_ENABLED
 };
@@ -3051,6 +3127,7 @@ static const SDLTest_TestCaseReference *surfaceTests[] = {
     &surfaceTestBlitBitmap,
     &surfaceTestBlitInvalid,
     &surfaceTestBlitsWithBadCoordinates,
+    &surfaceTestBlitScaledClippedRLE,
     &surfaceTestOverflow,
     &surfaceTestSetGetClipRect,
     &surfaceTestFlip,
