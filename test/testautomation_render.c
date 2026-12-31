@@ -2360,6 +2360,50 @@ static int SDLCALL render_testSoftware(void *arg)
     return TEST_COMPLETED;
 }
 
+/**
+ * Tests a rotated texture behind triangles in the software renderer, whose data does not end at a multiple of 8 bytes
+ */
+static int SDLCALL render_testSoftwareRotated(void *arg)
+{
+    const Uint32 white = 0xFFFFFFFF;
+    const SDL_FRect dstrect = { 40.0f, 40.0f, 16.0f, 16.0f };
+    SDL_Surface *surface = SDL_CreateSurface(64, 64, SDL_PIXELFORMAT_ARGB8888);
+    SDL_Renderer *software = SDL_CreateSoftwareRenderer(surface);
+    SDL_Texture *texture;
+    SDL_Vertex vertices[3];
+    Uint8 r = 0, g = 0, b = 0, a = 0;
+    int i;
+
+    SDLTest_AssertCheck(software != NULL, "Check SDL_CreateSoftwareRenderer result: %s", software != NULL ? "success" : SDL_GetError());
+    texture = SDL_CreateTexture(software, SDL_PIXELFORMAT_ARGB8888, SDL_TEXTUREACCESS_STATIC, 1, 1);
+    SDLTest_AssertCheck(texture != NULL, "Check SDL_CreateTexture result: %s", texture != NULL ? "success" : SDL_GetError());
+    CHECK_FUNC(SDL_UpdateTexture, (texture, NULL, &white, sizeof(white)));
+
+    SDL_zeroa(vertices);
+    vertices[1].position.x = 32.0f;
+    vertices[2].position.y = 32.0f;
+    for (i = 0; i < SDL_arraysize(vertices); ++i) {
+        vertices[i].color.r = 1.0f;
+        vertices[i].color.a = 1.0f;
+    }
+
+    CHECK_FUNC(SDL_RenderClear, (software));
+    CHECK_FUNC(SDL_RenderGeometry, (software, NULL, vertices, SDL_arraysize(vertices), NULL, 0));
+    CHECK_FUNC(SDL_RenderTextureRotated, (software, texture, NULL, &dstrect, 45.0, NULL, SDL_FLIP_NONE));
+    CHECK_FUNC(SDL_FlushRenderer, (software));
+
+    CHECK_FUNC(SDL_ReadSurfacePixel, (surface, 5, 5, &r, &g, &b, &a));
+    SDLTest_AssertCheck(r == 255 && g == 0 && b == 0, "Check the triangle, expected: 255,0,0, got: %d,%d,%d", r, g, b);
+    CHECK_FUNC(SDL_ReadSurfacePixel, (surface, 48, 48, &r, &g, &b, &a));
+    SDLTest_AssertCheck(r == 255 && g == 255 && b == 255, "Check the texture, expected: 255,255,255, got: %d,%d,%d", r, g, b);
+
+    SDL_DestroyTexture(texture);
+    SDL_DestroyRenderer(software);
+    SDL_DestroySurface(surface);
+
+    return TEST_COMPLETED;
+}
+
 /* ================= Test References ================== */
 
 /* Render test cases */
@@ -2443,6 +2487,10 @@ static const SDLTest_TestCaseReference renderTestSoftware = {
     render_testSoftware, "render_testSoftware", "Tests software renderer support", TEST_ENABLED
 };
 
+static const SDLTest_TestCaseReference renderTestSoftwareRotated = {
+    render_testSoftwareRotated, "render_testSoftwareRotated", "Tests a rotated texture behind triangles in the software renderer", TEST_ENABLED
+};
+
 /* Sequence of Render test cases */
 static const SDLTest_TestCaseReference *renderTests[] = {
     &renderTestGetNumRenderDrivers,
@@ -2465,6 +2513,7 @@ static const SDLTest_TestCaseReference *renderTests[] = {
     &renderTestColorspaceLinear,
     &renderTestColorspaceSRGB,
     &renderTestSoftware,
+    &renderTestSoftwareRotated,
     NULL
 };
 
