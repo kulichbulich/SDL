@@ -1196,6 +1196,31 @@ static void X11Toolkit_AddControlToWindow(SDL_ToolkitWindowX11 *window, SDL_Tool
     }
 }
 
+#ifdef SDL_VIDEO_DRIVER_X11_XDBE
+/* A server can have the extension without support for every visual. Asking for a
+   back buffer is a BadMatch error then, and that ends the program. On IRIX it is
+   so with the default visual. */
+static bool X11Toolkit_VisualHasXdbe(SDL_ToolkitWindowX11 *data)
+{
+    Drawable drawable = data->window;
+    int num_screens = 1;
+    bool result = false;
+    XdbeScreenVisualInfo *info = X11_XdbeGetVisualInfo(data->display, &drawable, &num_screens);
+
+    if (info) {
+        const VisualID id = X11_XVisualIDFromVisual(data->visual);
+        for (int i = 0; i < info->count; ++i) {
+            if (info->visinfo[i].visual == id) {
+                result = true;
+                break;
+            }
+        }
+        X11_XdbeFreeVisualInfo(info);
+    }
+    return result;
+}
+#endif
+
 bool X11Toolkit_CreateWindowRes(SDL_ToolkitWindowX11 *data, int w, int h, int cx, int cy, char *title)
 {
     int x, y;
@@ -1456,7 +1481,7 @@ bool X11Toolkit_CreateWindowRes(SDL_ToolkitWindowX11 *data, int w, int h, int cx
     // Initialise a back buffer for double buffering
     if (SDL_X11_HAVE_XDBE && !data->pixmap) {
         int xdbe_major, xdbe_minor;
-        if (X11_XdbeQueryExtension(display, &xdbe_major, &xdbe_minor) != 0) {
+        if (X11_XdbeQueryExtension(display, &xdbe_major, &xdbe_minor) != 0 && X11Toolkit_VisualHasXdbe(data)) {
             data->xdbe = true;
             data->buf = X11_XdbeAllocateBackBufferName(display, data->window, XdbeUndefined);
             data->drawable = data->buf;
