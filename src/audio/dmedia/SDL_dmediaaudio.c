@@ -30,6 +30,12 @@
 #include "../SDL_audiodev_c.h"
 #include "SDL_dmediaaudio.h"
 
+/* The least that the queue of the port holds, in milliseconds. Two buffers are
+   46 ms with the default sizes. That is not enough on a slow machine: timers run
+   out up to two ticks of 10 ms late, and the thread waits for the processor when
+   the program or the X server draws. */
+#define DMEDIA_QUEUE_MS 80
+
 static bool DMEDIA_WaitDevice(SDL_AudioDevice *device)
 {
     while (!SDL_GetAtomicInt(&device->shutdown)) {
@@ -57,6 +63,11 @@ static void DMEDIA_CloseDevice(SDL_AudioDevice *device)
 {
     if (device->hidden) {
         if (device->hidden->audio_port) {
+            // alClosePort() drops what is still in the queue, and SDL has waited for two buffers only
+            const int filled = alGetFilled(device->hidden->audio_port);
+            if ((filled > 0) && !SDL_GetAtomicInt(&device->zombie)) {
+                SDL_Delay((Uint32)((filled * 1000) / device->spec.freq) + 1);
+            }
             alClosePort(device->hidden->audio_port);
         }
         SDL_free(device->hidden->mixbuf);
@@ -92,6 +103,20 @@ static bool DMEDIA_SetRate(SDL_AudioDevice *device)
     return true;
 }
 
+static int DMEDIA_QueueSize(SDL_AudioDevice *device)
+{
+    const char *hint = SDL_GetHint(SDL_HINT_AUDIO_DEVICE_SAMPLE_FRAMES);
+    int buffers = 2;
+
+    // Somebody who chooses the size of the buffer chooses the latency too, and gets just two of them.
+    if (!hint || (SDL_atoi(hint) <= 0)) {
+        while ((buffers * device->sample_frames * 1000) / device->spec.freq < DMEDIA_QUEUE_MS) {
+            buffers++;
+        }
+    }
+    return buffers * device->sample_frames;
+}
+
 static ALport DMEDIA_OpenPort(SDL_AudioDevice *device, int width)
 {
     ALport port = NULL;
@@ -99,7 +124,7 @@ static ALport DMEDIA_OpenPort(SDL_AudioDevice *device, int width)
     if (config) {
         if ((alSetSampFmt(config, AL_SAMPFMT_TWOSCOMP) >= 0) &&
             (alSetWidth(config, width) >= 0) &&
-            (alSetQueueSize(config, device->sample_frames * 2) >= 0) &&
+            (alSetQueueSize(config, DMEDIA_QueueSize(device)) >= 0) &&
             (alSetChannels(config, device->spec.channels) >= 0)) {
             port = alOpenPort("SDL audio", "w", config);
         }
