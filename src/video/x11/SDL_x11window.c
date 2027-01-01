@@ -1462,13 +1462,15 @@ void X11_SetWindowBordered(SDL_VideoDevice *_this, SDL_Window *window, bool bord
         X11_XFlush(display);
 
         if (visible) {
+            // A minimized window does not become viewable, so don't wait for it forever
+            const Uint64 timeout = SDL_GetTicks() + 1000;
             XWindowAttributes attr;
             do {
                 X11_XSync(display, False);
                 X11_XGetWindowAttributes(display, data->xwindow, &attr);
-            } while (attr.map_state != IsViewable);
+            } while (attr.map_state != IsViewable && !(window->flags & SDL_WINDOW_MINIMIZED) && SDL_GetTicks() < timeout);
 
-            if (focused) {
+            if (focused && attr.map_state == IsViewable) {
                 X11_XSetInputFocus(display, data->xwindow, RevertToParent, CurrentTime);
             }
         }
@@ -2010,6 +2012,20 @@ static SDL_FullscreenResult X11_SetWindowFullscreenLegacy(SDL_VideoDevice *_this
         X11_XMoveWindow(display, data->xwindow, rect.x, rect.y);
         X11_XResizeWindow(display, data->xwindow, rect.w, rect.h);
         X11_XRaiseWindow(display, data->xwindow);
+#ifdef SDL_PLATFORM_IRIX
+        {
+            /* 4Dwm gives the focus to the window under the pointer. A pointer that is left outside, for example
+             * over the old frame, would take it away, and SDL would minimize the window. */
+            Window root, child;
+            int rx, ry, wx, wy;
+            unsigned int mask;
+            X11_XSync(display, False);
+            if (!X11_XQueryPointer(display, data->xwindow, &root, &child, &rx, &ry, &wx, &wy, &mask) ||
+                wx < 0 || wy < 0 || wx >= rect.w || wy >= rect.h) {
+                X11_XWarpPointer(display, None, data->xwindow, 0, 0, 0, 0, rect.w / 2, rect.h / 2);
+            }
+        }
+#endif
         X11_InstallWindowColormap(data, true);
     } else {
         X11_InstallWindowColormap(data, false);
